@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mechanicscanvas"
+dynamic = ["version"]
+description = "Solve force problems step by step: type or build one, get the free-body diagrams and the working"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{name = "Peichi Li"}]
+dependencies = [
+  "numpy>=2.0",
+  "PySide6>=6.8,<6.11",
+  "pyqtgraph>=0.13.7",
+]
+
+[project.optional-dependencies]
+dev = [
+  "build>=1.2",
+  "mypy>=1.13",
+  "pyinstaller>=6.11",
+  "pytest>=8.3",
+  "pytest-qt>=4.4",
+  # Pinned to one minor version: new ruff releases add rules and format changes.
+  "ruff>=0.17,<0.18",
+]
+
+[project.scripts]
+mechanicscanvas = "mechanicscanvas.app:main"
+
+[tool.setuptools.dynamic]
+# The single place to change the version is src/mechanicscanvas/__init__.py.
+version = {attr = "mechanicscanvas.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"mechanicscanvas.resources" = ["*.png"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+qt_api = "pyside6"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["mechanicscanvas"]
+mypy_path = "src"
