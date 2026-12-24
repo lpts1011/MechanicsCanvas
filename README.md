@@ -87,7 +87,7 @@ There is also a desktop app with the same engine, for those who prefer a window 
 
 ![The desktop app with a problem, its picture, the working and the free-body diagrams](docs/images/mechanicscanvas-main.png)
 
-Downloads for Mac and Windows will be on the [releases page](https://github.com/lpts1011/MechanicsCanvas/releases). To run it from the source, see below.
+Downloads for Macs with Apple silicon are on the [releases page](https://github.com/lpts1011/MechanicsCanvas/releases). The app is not notarised by Apple, so macOS stops it the first time: allow it under System Settings → Privacy & Security. On Windows, use the web page for now. To run it from the source, see below.
 
 ## For developers
 

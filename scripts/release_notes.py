@@ -12,22 +12,15 @@ from pathlib import Path
 INSTALL_NOTES = """
 ## Download and open
 
-**Mac with Apple silicon (M1 or newer):** `MechanicsCanvas-{version}-macOS-AppleSilicon.zip`
+**Mac with Apple silicon (M1 or newer), macOS 13 or later:** `MechanicsCanvas-{version}-macOS-AppleSilicon.zip`
 
 1. Unzip it and drag **MechanicsCanvas** into Applications.
 2. Open it. The app is not notarised by Apple, so the first time macOS says it cannot
    verify the developer. Open **System Settings → Privacy & Security** and click
    **Open Anyway**.
 
-**Windows 10 or 11 (64-bit):** `MechanicsCanvas-{version}-Windows-x64.zip`
-
-1. Unzip the whole folder (do not run the app from inside the zip).
-2. Run **MechanicsCanvas.exe**. If SmartScreen appears, click **More info → Run anyway**.
-
-**Intel Mac, Linux, or anything else:** `mechanicscanvas-{version}-py3-none-any.whl`
-
-With Python 3.12 or newer, run `python -m pip install mechanicscanvas-{version}-py3-none-any.whl`,
-then start the app with `mechanicscanvas`.
+**Windows, Intel Mac, Linux, phone or tablet:** nothing to download. Use the
+[web page](https://lpts1011.github.io/MechanicsCanvas/).
 
 New to the app? Choose **Help → Quick Start Guide**, or **File → Open Example**.
 """

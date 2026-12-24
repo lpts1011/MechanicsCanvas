@@ -1,11 +1,17 @@
 name: Release
 
-# Push a tag such as v0.4.0 to build the apps and open a draft GitHub Release.
-# Run it by hand (Actions → Release → Run workflow) to build the apps without releasing.
+# Push a tag such as v0.4.0 to build the Mac app and open a draft GitHub Release.
+# Run it by hand (Actions → Release → Run workflow) to build without releasing. The Windows app is
+# made only there and only when asked for: once for each major version, not with every release.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      windows:
+        description: Build the Windows app too
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,13 +25,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        os: ${{ fromJSON(inputs.windows && '["macos-latest", "windows-latest"]' || '["macos-latest"]') }}
         include:
           - os: macos-latest
             label: macOS-AppleSilicon
             binary: dist/MechanicsCanvas.app/Contents/MacOS/MechanicsCanvas
-          - os: windows-latest
-            label: Windows-x64
-            binary: dist/MechanicsCanvas/MechanicsCanvas.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -51,39 +55,23 @@ jobs:
       - name: Check that the built app starts
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python scripts/smoke_test_app.py "${{ matrix.binary }}"
+        run: python scripts/smoke_test_app.py "${{ matrix.binary || 'dist/MechanicsCanvas/MechanicsCanvas.exe' }}"
       - name: Zip the macOS app
         if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/MechanicsCanvas.app "MechanicsCanvas-${{ steps.version.outputs.version }}-${{ matrix.label }}.zip"
+        run: ditto -c -k --keepParent dist/MechanicsCanvas.app "MechanicsCanvas-${{ steps.version.outputs.version }}-${{ matrix.label || 'Windows-x64' }}.zip"
       - name: Zip the Windows app
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/MechanicsCanvas -DestinationPath "MechanicsCanvas-${{ steps.version.outputs.version }}-${{ matrix.label }}.zip"
+        run: Compress-Archive -Path dist/MechanicsCanvas -DestinationPath "MechanicsCanvas-${{ steps.version.outputs.version }}-${{ matrix.label || 'Windows-x64' }}.zip"
       - uses: actions/upload-artifact@v5
         with:
-          name: app-${{ matrix.label }}
+          name: app-${{ matrix.label || 'Windows-x64' }}
           path: MechanicsCanvas-*.zip
-          if-no-files-found: error
-
-  python-package:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - run: python -m pip install --upgrade pip build
-      - run: python -m build
-      - uses: actions/upload-artifact@v5
-        with:
-          name: python-package
-          path: dist/*
           if-no-files-found: error
 
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [apps, python-package]
+    needs: apps
     runs-on: ubuntu-latest
     permissions:
       contents: write
