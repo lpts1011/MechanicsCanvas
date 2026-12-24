@@ -328,7 +328,8 @@ test("the focus and what is typed stay where the student went", async ({page}) =
   const slope = page.getByLabel("slope", {exact: true});
   await mass.fill("6");
   await slope.click();
-  await slope.selectText();
+  // By keyboard, as a student would: the box may be drawn anew at any moment.
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("25", {delay: 90});
   await expect(slope).toBeFocused();
   await expect(mass).toHaveValue("6");
@@ -362,7 +363,8 @@ test("a number that is selected when the page is drawn anew stays selected", asy
   const slope = page.getByLabel("slope", {exact: true});
   await page.getByLabel("mass", {exact: true}).fill("6");
   await slope.click();
-  await slope.selectText();
+  // By keyboard, as a student would: the box may be drawn anew at any moment.
+  await page.keyboard.press("ControlOrMeta+a");
   // On a slow computer the new solution arrives only now, before the first key.
   await expect.poll(() => decodeURIComponent(page.url())).toContain("6 kg on slope 30°");
   await expect(page.locator(".outcome")).not.toHaveClass(/stale/);
