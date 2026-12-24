@@ -357,6 +357,20 @@ test("the focus and what is typed stay where the student went", async ({page}) =
   await expect.poll(() => decodeURIComponent(page.url())).toContain("8 kg on slope 35°");
 });
 
+test("a number that is selected when the page is drawn anew stays selected", async ({page}) => {
+  await openProblem(page, SLOPE);
+  const slope = page.getByLabel("slope", {exact: true});
+  await page.getByLabel("mass", {exact: true}).fill("6");
+  await slope.click();
+  await slope.selectText();
+  // On a slow computer the new solution arrives only now, before the first key.
+  await expect.poll(() => decodeURIComponent(page.url())).toContain("6 kg on slope 30°");
+  await expect(page.locator(".outcome")).not.toHaveClass(/stale/);
+  await page.waitForTimeout(300);
+  await page.keyboard.type("25");
+  await expect(slope).toHaveValue("25");
+});
+
 test("a button pressed right after typing a number still works, on the new number", async ({page}) => {
   await openProblem(page, SLOPE);
   await page.getByLabel("mass", {exact: true}).fill("6");

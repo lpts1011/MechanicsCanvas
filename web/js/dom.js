@@ -66,21 +66,23 @@ export function finder(place, node) {
   return () => alike()[n] ?? null;
 }
 
-// Notes the focus, half-typed text and what is folded open; the answer puts them back.
+// Notes the focus, half-typed text, what is selected and what is folded open; the answer puts them back.
 export function keepPlace(place) {
   const focused = place.contains(document.activeElement) ? document.activeElement : null;
   const find = finder(place, focused);
-  const typing = focused?.matches("input[type=text]") && focused.value !== focused.dataset.sent;
-  const typed = typing ? [focused.value, focused.selectionStart, focused.selectionEnd] : null;
+  const box = focused?.matches("input[type=text]") ? focused : null;
+  const typed = box && box.value !== box.dataset.sent ? box.value : null;
+  // Also when nothing is typed yet: the next key has to replace what is selected.
+  const selected = box ? [box.selectionStart, box.selectionEnd] : null;
   const unfolded = [...place.querySelectorAll("details[open] > summary")].map((node) => finder(place, node));
   return () => {
     for (const again of unfolded) again()?.parentElement.setAttribute("open", "");
     const node = find();
     focusOn(node);
-    if (!node || !typed) return;
-    node.value = typed[0];
-    node.setSelectionRange(typed[1], typed[2]);
-    node.dispatchEvent(new Event("input"));
+    if (!node || !selected) return;
+    if (typed !== null) node.value = typed;
+    node.setSelectionRange(...selected);
+    if (typed !== null) node.dispatchEvent(new Event("input"));
   };
 }
 
