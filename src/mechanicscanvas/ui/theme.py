@@ -9,7 +9,7 @@ from mechanicscanvas.drawing.canvas import FORCE_COLOURS as FORCE_COLOURS
 
 #: The frame of the window: menus, buttons, labels.
 FONT = "Courier New"
-#: Anything that is read as text: the question, the working, the answers.
+#: Anything that is read as text: the problem, the working, the answers.
 READING_FAMILIES = ("Arial", "Helvetica", "Liberation Sans")
 READING_FONT = 'Arial, Helvetica, "Liberation Sans", sans-serif'
 #: Names and pixel sizes for View > Text Size.
@@ -78,8 +78,10 @@ QPushButton, QToolButton {{
     border-radius: 0; padding: 4px 10px;
 }}
 QToolBar QToolButton {{ border-color: {_RAISED}; padding: 3px 6px; }}
-QToolButton::menu-indicator {{ image: none; width: 0; }}
 QToolButton#segment {{ padding: 3px 7px; }}
+QToolButton#exampleCard {{ background: {SURFACE}; padding: 3px; font-size: 12px; }}
+QToolButton#exampleCard:checked {{ border-color: {ACCENT}; font-weight: bold; }}
+QScrollArea#numbers, QScrollArea#numbers > QWidget > QWidget {{ background: transparent; }}
 QToolButton#paletteButton {{ padding: 1px; font-size: 12px; }}
 QToolBar QToolButton#playButton {{ font-weight: bold; padding: 3px 7px; }}
 QToolButton#doneButton {{ padding: 2px 6px; }}
@@ -103,6 +105,7 @@ QLineEdit, QComboBox, QDoubleSpinBox, QPlainTextEdit, QTextEdit {{
 QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus {{
     border-color: {ACCENT};
 }}
+QLineEdit:disabled {{ background: {WINDOW}; color: {BORDER}; }}
 QTreeWidget, QTableView, QComboBox QAbstractItemView {{
     background: {SURFACE}; color: {TEXT}; selection-background-color: {ACCENT};
     selection-color: white; border: 2px solid; border-color: {_SUNKEN};

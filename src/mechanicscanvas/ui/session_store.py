@@ -125,7 +125,6 @@ class SessionStore:
         case: Case,
         source: Path | None,
         name: str,
-        question: str = "",
         typed: str = "",
     ) -> bool:
         """Keep a copy of unsaved work. Returns whether it was written."""
@@ -134,7 +133,7 @@ class SessionStore:
             return False
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            save_problem(path, case, question, typed)
+            save_problem(path, case, typed)
         except OSError:
             return False
         self._autosave_source = source

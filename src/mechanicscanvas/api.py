@@ -8,6 +8,7 @@ which is kept only to draw its next frames quickly.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from functools import lru_cache
@@ -23,12 +24,11 @@ from .examples import EXAMPLES
 from .formatting import STYLE, exact, plain
 from .solver.forces import Arrow
 from .study import goal
+from .study.boxes import ABOUT_MOTION, Box, boxes, filled
 from .study.describe import describe
 from .study.marking import mark_answer, mark_diagram
-from .study.notation import Case, parse, parse_amount, write
-from .study.part_names import part_names
+from .study.notation import WordsError, parse, parse_amount, parse_with_notes, write
 from .study.practice import another
-from .study.question import QuestionError, understand
 from .study.solution import Answer, Body, Solution, Step
 from .study.worked import solve
 
@@ -65,42 +65,19 @@ def style(settings: Mapping[str, Any]) -> Json:
 
 
 def _error(error: ProblemError) -> Json:
-    found: Json = {"ok": False, "error": str(error), "facts": [], "example": ""}
-    if isinstance(error, QuestionError):
-        found["facts"] = [_fact(fact) for fact in error.facts]
-        found["example"] = error.example
-    return found
-
-
-def _fact(fact: Any) -> Json:
-    return {"start": fact.start, "end": fact.end, "words": fact.words, "means": fact.means}
+    #: ``words``: it was a question in words, so the page can say what to do with one.
+    return {"ok": False, "error": str(error), "words": isinstance(error, WordsError)}
 
 
 def read(text: str, g: float | None = None) -> Json:
-    """Understand typed or pasted text. ``g`` is used unless the text gives its own."""
+    """Understand the short form. ``g`` is used unless the text gives its own."""
     try:
-        found = understand(text)
+        case, notes = parse_with_notes(text)
     except ProblemError as error:
         return _error(error)
-
-    def written(case: Case) -> str:
-        """In the exact notation, with the reader's own g unless the question gives one."""
-        return write(case if found.gives_g or not g else replace(case, g=g))
-
-    names = part_names(found.first, [label for label, _ in found.others])
-    return {
-        "ok": True,
-        "text": written(found.case),
-        "name": names[0],
-        "facts": [_fact(fact) for fact in found.facts],
-        "notes": list(found.notes),
-        #: What was assumed for the first part and may not hold for the others.
-        "own_notes": list(found.own_notes),
-        "others": [
-            {"label": label, "name": name, "text": written(parse(other))}
-            for name, (label, other) in zip(names[1:], found.others, strict=True)
-        ],
-    }
+    if g and not re.search(r"[;,]\s*g\s*=", text):
+        case = replace(case, g=g)
+    return {"ok": True, "text": write(case), "notes": list(notes)}
 
 
 @lru_cache(maxsize=24)
@@ -272,10 +249,10 @@ _LABELS = {
 
 
 def fields(text: str) -> Json:
-    """The numbers of a row of blocks, each in a box that can be changed."""
+    """The numbers of a problem, each in a box that can be changed."""
     case = parse(text)
     if not isinstance(case, Problem):
-        return {"fields": []}
+        return {"fields": [_box(n, box) for n, box in enumerate(boxes(write(case)))]}
     found = []
     for slot in goal.slots(case):
         value = goal.current(case, slot)
@@ -286,6 +263,13 @@ def fields(text: str) -> Json:
             label = case.blocks[slot.block].drags[slot.number].kind
         if slot.kind == "force":
             label = f"force {case.blocks[slot.block].forces[slot.number].name or 'F'}"
+        unit = goal.unit(slot)
+        if slot.kind == "tilt" and not isinstance(value, Letter) and not unknown:
+            # Written without a sign, as in "at 30° below".
+            label = f"{label}, {'below' if value < 0 else 'above'}"
+            value = abs(value)
+        if slot.kind == "stretch" and not isinstance(value, Letter):
+            value, unit = float(f"{100 * value:.12g}"), "cm"
         found.append(
             {
                 "slot": [slot.kind, slot.block, slot.number],
@@ -298,26 +282,45 @@ def fields(text: str) -> Json:
                 else value.text
                 if isinstance(value, Letter)
                 else exact(value),
-                "unit": goal.unit(slot),
+                "unit": unit,
                 "unknown": unknown,
+                "find": True,
             }
         )
+    found += [_box(n, box) for n, box in enumerate(boxes(write(case))) if box.label in ABOUT_MOTION]
     return {"fields": found}
+
+
+def _box(number: int, box: Box) -> Json:
+    return {
+        "slot": ["box", number, 0],
+        "label": box.label,
+        "block": "",
+        "value": box.value,
+        "unit": box.unit,
+        "unknown": False,
+        #: Whether "find a value" works for it.
+        "find": False,
+    }
 
 
 def change(text: str, slot: Sequence[Any], value: str) -> Json:
     """Put a new value in one box. Returns the new problem text, or why it cannot be."""
-    where = Slot(str(slot[0]), int(slot[1]), int(slot[2]))
     try:
         case = parse(text)
+        if slot[0] == "box":
+            return {"ok": True, "text": write(filled(write(case), int(slot[1]), value))}
         if not isinstance(case, Problem):
             raise ProblemError("Change this kind of problem in its text.")
+        where = Slot(str(slot[0]), int(slot[1]), int(slot[2]))
         if case.unknown == where:
             case = replace(case, unknown=None, given=None, journey=None, find=())
-        return {
-            "ok": True,
-            "text": write(goal.with_value(case, where, parse_amount(value, _WHAT[where.kind]))),
-        }
+        if where.kind == "stretch" and not re.search(r"[A-Za-z]", value):
+            value += " cm"
+        amount = parse_amount(value, _WHAT[where.kind])
+        if where.kind == "tilt":
+            amount = math.copysign(amount, goal.current(case, where)) if amount >= 0 else amount
+        return {"ok": True, "text": write(goal.with_value(case, where, amount))}
     except ProblemError as error:
         return _error(error)
 
@@ -397,10 +400,10 @@ def practise(text: str, seed: int) -> Json:
         return _error(error)
 
 
-def as_text(text: str, question: str = "") -> str:
+def as_text(text: str) -> str:
     """The whole solution as plain text, for pasting into a document."""
     solved = _solution(text)
-    blocks = [question or describe(solved.case)]
+    blocks = [describe(solved.case)]
     for n, step in enumerate(solved.steps, start=1):
         blocks.append("\n".join((f"{n}. {step.title}", *(f"   {plain(x)}" for x in step.lines))))
     asked = solved.asked or solved.answers[:1]

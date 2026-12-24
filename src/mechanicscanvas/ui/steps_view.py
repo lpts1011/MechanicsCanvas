@@ -34,7 +34,7 @@ class StepsView(QWidget):
     #: Whether the answers may be seen now.
     answers_shown = Signal(bool)
     #: Below this width both columns would be cramped: one column, results last.
-    NARROW = 720
+    NARROW = 800
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)

@@ -4,15 +4,17 @@
 
 **[Open MechanicsCanvas](https://lpts1011.github.io/MechanicsCanvas/)** · [Worked examples](https://lpts1011.github.io/MechanicsCanvas/problems/)
 
-**Stuck on a force problem? Paste the question.** MechanicsCanvas draws every force, shows the working one step at a time, or lets you draw the forces yourself and tells you which arrow is wrong and why.
+**Stuck on a force problem? Pick the picture that looks like it and type in your numbers.** MechanicsCanvas draws every force, shows the working one step at a time, or lets you draw the forces yourself and tells you which arrow is wrong and why.
 
 It runs in your browser, on a phone as well as a laptop. There is nothing to install, it works offline after the first visit, and nothing you type is sent anywhere.
 
-![A homework question about a block on a slope joined over a pulley to a hanging mass, the numbers the app understood, the answers, a picture with every force, and the first steps of the working](docs/images/web-solution.png)
+![The start page: pictures of blocks and pulleys to pick from, with a search box and topics](docs/images/web-start.png)
 
 ## Three ways to use it
 
-- **Solve it.** Paste the question from your homework. The page underlines what it understood, tells you what it assumed, and gives the answer with its working. Change any number and it solves again.
+- **Solve it.** Choose from 51 set-ups with pictures, from a block on a slope to a movable pulley. Every number has a box: type the ones from your question, and the answer, the forces and the working follow at once.
+![A block on a slope joined over a pulley to a hanging mass, with its numbers in boxes, the answers, a picture with every force, and the first steps of the working](docs/images/web-solution.png)
+
 - **Let me try first.** Draw the forces on an empty block. Each arrow is marked with a reason: *"The normal force is at right angles to the slope, away from it. On a slope that is not straight up."* Then decide whether anything moves, and work through the steps with a hint for each. If your number is wrong, it looks for the usual mistake behind it.
 - **Another one like this.** Practise with new numbers until it sticks.
 
@@ -27,8 +29,8 @@ Teachers can copy a link that opens a problem of their own with the solution hid
 | Blocks on floors, slopes and against walls | with friction, pulls at any angle, resistances and brakes |
 | Connected blocks | ropes, fixed and movable pulleys, tow-bars, blocks that touch |
 | One block on another | do they move together, or does the upper one slip? |
-| Lifts and lorries | scale readings, journeys in stages, the greatest acceleration or shortest stopping distance without slipping |
-| Forces at a point | ropes at angles, balanced forces, resultants, forces given with **i** and **j** |
+| Lifts and lorries | scale readings, the greatest acceleration or shortest stopping distance without slipping |
+| Forces at a point | ropes at angles, balanced forces, resultants |
 | Springs | stretch, stiffness, period, and swings with friction |
 | Motion | speeds, distances and times, before or after the forces |
 | Unknown values | find a mass, an angle, a coefficient, a force or a stiffness, or the range that keeps everything still |
@@ -42,18 +44,12 @@ A 5 kg block lies on a 30° slope with μ = 0.2, tied over a pulley to a hanging
 
 MechanicsCanvas first supposes that nothing moves. Friction would have to supply 4.9 N, down the slope. It can supply up to 8.487 N. So everything stays at rest. Only when friction is too weak does it go on to *F = ma*, with friction pointing against the motion it has just found.
 
-## Questions it cannot read
+## If no picture fits
 
-Questions are read by rules, not by a language model. That keeps everything on your device and makes the reading checkable, but it cannot follow every wording. The last test before this version used 60 new questions, written by someone who had not seen the program:
+The app does not read questions in ordinary words. Two ways remain:
 
-- 40 of the 52 it should be able to solve were read and solved correctly at the first try (77%).
-- 10 were not understood, and it said so.
-- 2 were answered wrongly or only in part, both with a note that pointed to the problem.
-- The 8 on topics it does not cover were all refused.
-
-A wrong reading can still happen without a note. So the app always says the problem again in its own words: compare that with your question first.
-
-When it cannot read a question it says what is missing and offers the nearest set-up to correct. If you use an AI chat, a button copies your question with instructions to translate it (not solve it) into the short form below. You can also write the problem in a short exact form:
+- **Ask an AI chat to translate.** A button copies your question with instructions to put it into the short form below, not to solve it. Paste the result back. The solving and checking still happen here. Compare the problem that is shown with your question first.
+- **Write it yourself** in the short form:
 
 ```text
 5 kg on slope 30°, μ = 0.2 — rope over pulley — 3 kg hanging

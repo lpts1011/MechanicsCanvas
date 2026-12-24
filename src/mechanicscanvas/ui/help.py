@@ -27,12 +27,9 @@ QUICK_START_HTML = (
     + """
 <h2>Solve a problem</h2>
 <ol>
-  <li><b>Paste your question</b> into the box at the top and press Enter, or write it in the
-  short form: <code>5 kg on slope 30°, μ = 0.2 -- rope over pulley -- 3 kg hanging</code>.
-  Shift+Enter starts a new line.</li>
-  <li><b>Check how it was read.</b> Under the box, <b>Read as</b> shows the question in the short
-  form, with anything that had to be assumed. If the question has parts, (a), (b) and so on
-  become buttons. If something was misread, click <b>Edit short form</b> and correct it.</li>
+  <li><b>Click Examples</b> and open the picture that looks most like your question.</li>
+  <li><b>Change its numbers</b> in the boxes under the text. Press Enter, or Tab to go to the
+  next box. A <b>?</b> is what the problem asks for.</li>
   <li><b>Read the steps.</b> Click a step's title to outline its blocks in the picture.</li>
   <li><b>Look at the forces.</b> The <b>Free bodies</b> tab shows each block on its own, with
   the forces drawn to one scale.</li>
@@ -49,7 +46,9 @@ QUICK_START_HTML = (
 </ul>
 
 <h3>The short form</h3>
-<p>Dashes separate the things in the row, from left to right. Commas separate what you say about
+<p>You can also write the whole problem in the box at the top and press Enter:
+<code>5 kg on slope 30°, μ = 0.2 -- rope over pulley -- 3 kg hanging</code>.
+Dashes separate the things in the row, from left to right. Commas separate what you say about
 one of them. Type a dash as <code>--</code>.</p>
 <table>
   <tr><td><code>5 kg on floor</code></td><td>on the floor or a table</td></tr>
@@ -92,7 +91,8 @@ one of them. Type a dash as <code>--</code>.</p>
   <tr><td><code>6 kg on movable pulley -- rope over pulley -- 4 kg on floor</code></td><td>a
   movable pulley</td></tr>
 </table>
-<p>Change these in their text: the buttons on the left are for blocks in a row.</p>
+<p>Change these in the boxes or in their text: the buttons on the left are for blocks in a
+row.</p>
 
 <h2>Build a problem by hand</h2>
 <ul>
@@ -119,8 +119,8 @@ one of them. Type a dash as <code>--</code>.</p>
 
 <h3>What it does not do</h3>
 <p>Ropes and pulleys have no mass and pulleys have no friction. Blocks slide but do not turn or
-tip over. There are no collisions and no springs between two blocks. It cannot understand every
-question, so always compare <b>Read as</b> with your own.</p>
+tip over. There are no collisions and no springs between two blocks. It does not read questions
+in words.</p>
 """
 )
 
@@ -160,7 +160,7 @@ ABOUT_HTML = (
     _STYLE
     + f"""
 <h2>MechanicsCanvas {escape(__version__)}</h2>
-<p>Paste, type or build a force problem and get its free-body diagrams and the answer with its
+<p>Pick a set-up, type in its numbers, and get its free-body diagrams and the answer with its
 working: blocks, slopes, ropes, pulleys, springs, lifts and friction.</p>
 <p>Released under the MIT License. A companion to CircuitCanvas and Integral Calculator.</p>
 """

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mechanicscanvas"
 dynamic = ["version"]
-description = "Paste a force problem and get its free-body diagrams and the working, or have your own diagram checked"
+description = "Force problems: pick a set-up, type in its numbers, and see every force and the working"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

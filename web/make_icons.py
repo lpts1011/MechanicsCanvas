@@ -50,8 +50,8 @@ def preview() -> QImage:
     painter.setFont(QFont("Verdana", 28, QFont.Weight.Bold))
     painter.drawText(QRectF(28, 0, 1100, 72), Qt.AlignmentFlag.AlignVCenter, "MechanicsCanvas")
     painter.setPen(QColor("#000000"))
-    painter.setFont(QFont("Verdana", 36, QFont.Weight.Bold))
-    words = "Paste your force problem.\n\nSee the forces,\nthen the working."
+    painter.setFont(QFont("Verdana", 30, QFont.Weight.Bold))
+    words = "Pick the picture.\n\nType in your numbers.\n\nSee the working."
     painter.drawText(QRectF(36, 72, 540, 558), Qt.AlignmentFlag.AlignVCenter, words)
     pane = QRectF(590, 104, 578, 494)
     painter.fillRect(pane, QColor("#ffffff"))

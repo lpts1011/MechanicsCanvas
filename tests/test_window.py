@@ -8,12 +8,26 @@ from pathlib import Path
 import pytest
 from corpus import DATA
 from problems import random_problem
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSizeF, Qt, QUrl
-from PySide6.QtGui import QAction, QGuiApplication, QPolygonF, QTextCursor, QTextDocument
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt, QUrl
+from PySide6.QtGui import (
+    QAction,
+    QGuiApplication,
+    QHelpEvent,
+    QPolygonF,
+    QTextCursor,
+    QTextDocument,
+)
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QFileDialog, QLineEdit, QMessageBox, QPushButton
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QToolTip,
+)
 
 from mechanicscanvas.app import configure_application, self_test
 from mechanicscanvas.domain.problem import Problem, ProblemError
@@ -23,7 +37,6 @@ from mechanicscanvas.examples import EXAMPLES
 from mechanicscanvas.study.files import ProblemFileError, load_saved, save_problem
 from mechanicscanvas.study.marking import AnswerMark
 from mechanicscanvas.study.notation import EXAMPLE, parse, write
-from mechanicscanvas.study.question import Fact, QuestionError, Reading
 from mechanicscanvas.study.worked import solve
 from mechanicscanvas.ui import svg
 from mechanicscanvas.ui.main_window import MainWindow
@@ -37,12 +50,7 @@ SPECIAL = {
     "Knot": "15 kg held, rope 37° left, rope 53° right",
     "Movable": "6 kg on movable pulley — rope over pulley — 4 kg on floor",
 }
-QUESTION = (
-    "A 20 kg crate is at rest on a level floor, with μs = 0.45 and μk = 0.30. A worker pushes it "
-    "with 75 N. (a) What is the friction? (b) The push grows to 100 N. Find the acceleration."
-)
-PART_A = "20 kg on floor, μs = 0.45, μk = 0.3, F = 75 N right"
-PART_B = "20 kg on floor, μs = 0.45, μk = 0.3, F = 100 N right"
+QUESTION = "A 5 kg box is pulled along the floor with a force of 20 N. What is its acceleration?"
 
 
 @pytest.fixture(scope="module")
@@ -59,24 +67,6 @@ def window(qtbot, styled, discard_changes):
     window.show()
     qtbot.waitExposed(window)
     return window
-
-
-@pytest.fixture
-def in_words(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A reader that knows one question, so these tests do not depend on how well it reads."""
-
-    def understand(text: str) -> Reading:
-        if text.startswith("A 20 kg crate"):
-            case = parse(PART_A)
-            notes = ("It starts at rest.", "The push is level.")
-            return Reading(case, PART_A, (), notes, (("b", PART_B),), "a", notes[1:])
-        if text.startswith("A mystery"):
-            raise QuestionError(
-                "The mass is missing.", (Fact(0, 1, "A", "a block"),), "5 kg on floor"
-            )
-        return Reading(parse(text), write(parse(text)))
-
-    monkeypatch.setattr("mechanicscanvas.ui.entry.understand", understand)
 
 
 def type_in(qtbot, window: MainWindow, text: str) -> None:
@@ -145,7 +135,7 @@ def test_the_box_grows_to_three_lines(window: MainWindow) -> None:
     low = window.bar.edit.height()
     window.bar.edit.setPlainText("one\ntwo\nthree\nfour\nfive")
     line = window.bar.edit.fontMetrics().lineSpacing()
-    assert window.bar.edit.height() == low + line
+    assert window.bar.edit.height() == low + 2 * line
 
 
 def test_a_typing_mistake_is_explained_and_changes_nothing(qtbot, window: MainWindow) -> None:
@@ -183,105 +173,137 @@ def test_a_problem_without_an_answer_says_why(qtbot, window: MainWindow) -> None
     assert not window.view.banner.isVisible()
 
 
-# ----- Questions in words ---------------------------------------------------------------------
+# ----- Numbers and examples -------------------------------------------------------------------
 
 
-def test_a_question_in_words_shows_how_it_was_read(in_words, window: MainWindow) -> None:
-    window.bar.edit.setPlainText(QUESTION)
-    window.bar.solve()
-    assert window.bar.text() == QUESTION and not window.bar.is_stale
-    read = window.bar.read_as.text()
-    assert "Read as" in read and "F = 75 N right" in read and "It starts at rest." in read
-    assert [button.text() for button in window.bar.part_buttons] == ["Part (a)", "Part (b)"]
-    assert "The push is level." in read
-    assert "It stays at rest" in answer(window)
-    window.bar.part_buttons[1].click()
-    # What was assumed for part (a) need not be true of part (b).
-    read = window.bar.read_as.text()
-    assert "It starts at rest." in read and "The push is level." not in read
-    assert window.bar.text() == QUESTION
-    assert window.problem == parse(PART_B)
-    assert window.bar.part_buttons[1].isChecked()
-    window.bar.part_buttons[0].click()
-    assert window.problem == parse(PART_A)
-    window.bar.short_button.click()
-    assert window.bar.text() == PART_A and window.bar.is_stale
+def number(window: MainWindow, name: str) -> QLineEdit:
+    return next(box.edit for box in window.bar.numbers.boxes if box.name == name)
 
 
-def test_a_real_question_is_read_solved_and_marked(window: MainWindow) -> None:
-    window.bar.edit.setPlainText(
-        "A box of mass 8.0 kg rests on a rough horizontal floor. A horizontal force of 40 N is "
-        "applied to it. The coefficient of dynamic friction between the box and the floor is "
-        "0.30. Calculate the acceleration of the box."
-    )
-    window.bar.solve()
-    assert not window.bar.is_stale, window.bar.error.text()
-    assert "a = 2.06 m/s²" in answer(window)
-    window.answer_box.typed.setText("2.06 m/s²")
-    window.answer_box.check()
-    assert "✓" in window.answer_box.mark.text()
-    before = window.problem
-    window.another_button.click()
-    assert window.problem != before and window.solution is not None
-    assert not window.bar.is_stale
+def names(window: MainWindow) -> list[str]:
+    return [box.name for box in window.bar.numbers.boxes]
 
 
-def test_the_notes_belong_to_the_part_that_is_shown(window: MainWindow) -> None:
-    window.bar.edit.setPlainText(
-        "A 3 kg block on a smooth 30° slope. (a) Find its acceleration. "
-        "(b) Find the acceleration if the slope is rough with μ = 0.2."
-    )
-    window.bar.solve()
-    window.bar.part_buttons[1].click()
-    read = window.bar.read_as.text()
-    assert "μ = 0.2" in read and "No friction" not in read
-
-
-def test_changing_a_question_by_hand_shows_its_short_form(in_words, window: MainWindow) -> None:
-    window.bar.edit.setPlainText(QUESTION)
-    window.bar.solve()
-    window.remove_action.trigger()
-    window.add_part("friction")
-    assert window.bar.text().startswith("20 kg on floor") and not window.bar.part_buttons
+def test_the_numbers_of_a_row_are_filled_in(qtbot, window: MainWindow) -> None:
+    assert names(window) == ["A mass", "A slope", "A friction μ", "B mass"]
+    mass = number(window, "A mass")
+    mass.setFocus()
+    mass.selectAll()
+    qtbot.keyClicks(mass, "2500 g")
+    qtbot.keyClick(mass, Qt.Key.Key_Return)
+    assert row(window).blocks[0].mass == 2.5 and window.solution is not None
+    assert mass.text() == "2.5" and mass.hasFocus()
+    # Tab goes on to the next box and solves again.
+    qtbot.keyClicks(mass, "0")
+    qtbot.keyClick(mass, Qt.Key.Key_Tab)
+    slope = number(window, "A slope")
+    assert row(window).blocks[0].mass == 2.5 and slope.hasFocus()
+    qtbot.keyClicks(slope, "45")
+    qtbot.keyClick(slope, Qt.Key.Key_Tab)
+    assert row(window).blocks[0].angle == 45 and number(window, "A friction μ").hasFocus()
     window.undo()
-    assert window.bar.text() == QUESTION
+    assert number(window, "A slope").text() == "30"
 
 
-def test_a_question_that_cannot_be_read_offers_a_start(in_words, window: MainWindow) -> None:
-    window.bar.edit.setPlainText("A mystery")
+def test_the_numbers_of_a_stack_are_filled_in(qtbot, window: MainWindow) -> None:
+    window.bar.edit.setPlainText(SPECIAL["Stack"])
     window.bar.solve()
-    assert "The mass is missing." in window.bar.error.text()
-    assert "a block" in window.bar.error.text()
-    window.bar.example_button.click()
-    assert window.bar.text() == "5 kg on floor"
+    force = number(window, "force F")
+    force.setFocus()
+    force.selectAll()
+    qtbot.keyClicks(force, "12")
+    qtbot.keyClick(force, Qt.Key.Key_Return)
+    assert window.problem == parse(SPECIAL["Stack"].replace("30 N", "12 N"))
+    assert "a = 1.50 m/s²" in answer(window)
+
+
+def test_a_wrong_number_is_explained_and_changes_nothing(qtbot, window: MainWindow) -> None:
+    before = window.problem
+    mass = number(window, "B mass")
+    mass.setFocus()
+    mass.selectAll()
+    qtbot.keyClicks(mass, "heavy")
+    # Solve and Save use a number that was not entered yet, and stop if they cannot.
     window.bar.solve()
-    assert window.problem == parse("5 kg on floor")
-
-
-def test_a_reader_that_fails_still_says_something(
-    window: MainWindow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def understand(text: str) -> Reading:
-        raise ValueError("a mistake in the reader")
-
-    monkeypatch.setattr("mechanicscanvas.ui.entry.understand", understand)
-    window.bar.edit.setPlainText("Something odd")
+    assert "not a number" in window.bar.error.text() and window.bar.error.isVisible()
+    assert window.problem == before and mass.text() == "3"
+    qtbot.keyClicks(mass, "0")
     window.bar.solve()
-    assert "cannot be read" in window.bar.error.text()
-    assert write(window.problem) == EXAMPLE
+    assert not window.bar.error.isVisible() and row(window).blocks[1].mass == 30
 
 
-def test_a_question_is_saved_with_its_words(in_words, tmp_path: Path, window: MainWindow) -> None:
+def test_the_focus_stays_when_the_boxes_change(qtbot, window: MainWindow) -> None:
+    window.bar.edit.setPlainText("4 kg on slope 30°, μ = ?, a = 2 m/s² down")
+    window.bar.solve()
+    assert names(window) == ["mass", "slope", "friction μ", "acceleration"]
+    friction = number(window, "friction μ")
+    friction.setFocus()
+    friction.selectAll()
+    qtbot.keyClicks(friction, "0.1")
+    qtbot.keyClick(friction, Qt.Key.Key_Return)
+    assert names(window) == ["mass", "slope", "friction μ"]
+    assert number(window, "friction μ").hasFocus()
+    assert number(window, "friction μ").text() == "0.1"
+    number(window, "mass").setFocus()
+    qtbot.keyClick(number(window, "mass"), Qt.Key.Key_Tab)
+    assert number(window, "slope").hasFocus()
+
+
+def test_every_example_has_numbers_and_room_for_the_picture(window: MainWindow) -> None:
+    window.resize(1000, 640)
+    for example in EXAMPLES:
+        window.open_example(example)
+        boxes = window.bar.numbers.boxes
+        assert boxes and boxes[0].edit.hasFocus(), example.title
+        assert window.view.height() >= 150 and window.pages.height() >= 90, example.title
+        assert window.height() == 640
+
+
+def test_the_examples_window(qtbot, window: MainWindow) -> None:
+    window.examples_action.trigger()
+    dialog = window._examples_dialog
+    assert dialog is not None and dialog.isVisible()
+    assert [card.example for card in dialog.cards] == list(EXAMPLES)
+    qtbot.waitUntil(lambda: not any(card.icon().isNull() for card in dialog.cards))
+    # The picture fills its card.
+    image = dialog.cards[0].icon().pixmap(dialog.cards[0].iconSize()).toImage()
+    for x in (4, image.width() - 5):
+        assert any(image.pixelColor(x, y).name() != "#ffffff" for y in range(image.height()))
+    dialog.cards[3].click()
+    dialog.open_button.click()
+    assert not dialog.isVisible() and window.problem == parse(EXAMPLES[3].text)
+    window.show_examples()
+    assert window._examples_dialog is dialog
+    qtbot.mouseClick(dialog.cards[5], Qt.MouseButton.LeftButton)
+    qtbot.mouseDClick(dialog.cards[5], Qt.MouseButton.LeftButton)
+    assert not dialog.isVisible() and window.problem == parse(EXAMPLES[5].text)
+    assert window._document_name() == EXAMPLES[5].title
+
+
+def test_a_question_in_words_leads_to_the_examples(window: MainWindow) -> None:
+    before = window.problem
     window.bar.edit.setPlainText(QUESTION)
     window.bar.solve()
-    window.bar.part_buttons[1].click()
-    path = tmp_path / "crate.mechanicscanvas"
-    assert window._write_problem(path)
-    assert load_saved(path).question == QUESTION
-    window.new_problem()
+    assert "Questions in words are not read" in window.bar.error.text()
+    assert window.problem == before and window.bar.text() == QUESTION
+    window.bar.examples_button.click()
+    assert window._examples_dialog is not None and window._examples_dialog.isVisible()
+    window._examples_dialog.open_button.click()
+    assert window.problem == parse(EXAMPLES[0].text)
+    assert not window.bar.error.isVisible() and not window.bar.examples_button.isVisible()
+    window.bar.edit.setPlainText("4 kg on slope")
+    window.bar.solve()
+    assert window.bar.error.isVisible() and not window.bar.examples_button.isVisible()
+
+
+def test_an_old_file_with_a_question_opens(tmp_path: Path, window: MainWindow) -> None:
+    path = tmp_path / "old.mechanicscanvas"
+    data = {"format": "mechanicscanvas", "version": 1, "problem": "5 kg on floor, F = 20 N right"}
+    path.write_text(json.dumps(data | {"question": QUESTION}), "utf-8")
     assert window.open_document(path)
-    assert window.bar.text() == QUESTION
-    assert window.problem == parse(PART_B) and window.bar.part_buttons[1].isChecked()
+    assert window.bar.text() == "5 kg on floor, F = 20 N right"
+    assert not window.has_unsaved_changes
+    assert window.save_file() and "question" not in json.loads(path.read_text("utf-8"))
 
 
 def test_saving_solves_typed_text_first(
@@ -328,7 +350,7 @@ def test_special_cases_are_changed_in_their_text(qtbot, window: MainWindow, kind
     assert window.solution is not None
     labels = [label.text() for label in window.details.findChildren(type(window.bar.error))]
     assert any(window.solution.headline[:12] in text for text in labels)
-    assert "Change this problem in its text." in labels
+    assert any("the boxes at the top" in text for text in labels)
     for button in window.palette_rail.buttons.values():
         assert not button.isEnabled() and "in its text" in button.toolTip()
     assert not window.bar.find_button.isEnabled() and not window.remove_action.isEnabled()
@@ -698,10 +720,10 @@ def test_checking_an_answer(qtbot, window: MainWindow, monkeypatch: pytest.Monke
 def test_another_one_like_this(window: MainWindow, monkeypatch: pytest.MonkeyPatch) -> None:
     other = parse("4 kg on slope 40°, μ = 0.1 — rope over pulley — 6 kg hanging")
     monkeypatch.setattr("mechanicscanvas.ui.main_window.another", lambda case, seed: other)
-    monkeypatch.setattr("mechanicscanvas.ui.main_window.describe", lambda case: "A 4 kg block…")
     window.another_button.click()
     assert window.problem == other
-    assert window.bar.text() == "A 4 kg block…" and not window.bar.is_stale
+    assert window.bar.text() == write(other) and not window.bar.is_stale
+    assert "mass 4 kg" in window.bar.notes.text()
     assert window.one_by_one_action.isChecked() and "Try it first" in answer(window)
     window.undo()
     assert window.bar.text() == EXAMPLE
@@ -780,7 +802,7 @@ def test_help_lists_the_shortcuts_even_while_typing(window: MainWindow) -> None:
     window.bar.edit.setFocus()
     text = window.show_shortcuts().browser.toPlainText()
     assert "Remove Block" in text and "Play or Pause" in text
-    assert "short form" in window.show_quick_start().browser.toPlainText()
+    assert "Click Examples" in window.show_quick_start().browser.toPlainText()
 
 
 def test_every_action_has_its_own_shortcut(window: MainWindow) -> None:
@@ -994,24 +1016,6 @@ def test_text_that_was_not_solved_is_not_lost(
     assert SessionStore(tmp_path).pending_recovery() is None
 
 
-def test_other_words_for_the_same_problem_are_a_change(tmp_path: Path, window: MainWindow) -> None:
-    question = (
-        "A 5 kg box on a smooth floor is pulled to the right with 20 N. Find its acceleration."
-    )
-    window.bar.edit.setPlainText(question)
-    window.bar.solve()
-    path = tmp_path / "q7.mechanicscanvas"
-    assert window._write_problem(path)
-    assert not window.has_unsaved_changes
-    before = window.problem
-    window.bar.edit.setPlainText(f"Q7 homework: {question}")
-    window.bar.solve()
-    assert not window.bar.is_stale and window.problem == before
-    assert window.has_unsaved_changes and window.isWindowModified()
-    assert window.save_file() and not window.isWindowModified()
-    assert load_saved(path).question.startswith("Q7 homework")
-
-
 def test_a_failed_save_keeps_the_old_file(
     tmp_path: Path, window: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1068,3 +1072,21 @@ def test_every_random_problem_can_be_drawn(qapp) -> None:
 def test_the_self_test_of_a_packaged_app(qtbot, capsys) -> None:
     assert self_test() == 0
     assert "Self-test passed" in capsys.readouterr().out
+
+
+def test_the_hint_does_not_cover_the_window_while_someone_types(window: MainWindow, qtbot) -> None:
+    edit = window.bar.edit
+    edit.setPlainText("5 kg on slope")
+    edit.setFocus()
+    qtbot.waitUntil(edit.hasFocus)
+    place = QPoint(10, 10)
+    QToolTip.hideText()
+    QApplication.sendEvent(edit, QHelpEvent(QEvent.Type.ToolTip, place, edit.mapToGlobal(place)))
+    assert not QToolTip.isVisible()
+
+
+def test_friction_typed_after_the_hanging_block_is_explained(window: MainWindow) -> None:
+    window.bar.edit.setPlainText("5 kg on slope 30°, — rope over pulley — 3 kg hanging, mu is 0.3")
+    window.bar.solve_button.click()
+    assert "was put on A" in window.bar.notes.text()
+    assert window.bar.text() == "5 kg on slope 30°, μ = 0.3 — rope over pulley — 3 kg hanging"

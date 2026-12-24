@@ -123,7 +123,7 @@ test("the audit itself notices faults", async ({page}) => {
   await page.evaluate(() => {
     document.getElementById("main").insertAdjacentHTML(
       "beforeend",
-      '<h4>low</h4><button></button><input><p id="start">twice</p><p class="faint">hard to read</p><svg width="9" height="9"></svg>'
+      '<h2>high</h2><h4>low</h4><button></button><input><p id="start">twice</p><p class="faint">hard to read</p><svg width="9" height="9"></svg>'
     );
     document.querySelector(".faint").style.color = "#a0a0a0";
   });
@@ -146,8 +146,16 @@ for (const width of [1280, 375]) {
       await page.goto("./");
       await check("start");
       await page.getByRole("button", {name: "All", exact: true}).click();
-      await check("all examples");
+      await check("all set-ups");
+      await page.getByLabel("Search").fill("lift");
+      await check("a search");
+      await page.getByLabel("Search").fill("zebra");
+      await check("nothing found");
       await page.fill("#question", QUESTION);
+      await page.click("#solve");
+      await expect(page.locator(".failure")).toBeVisible();
+      await check("a question in words");
+      await page.fill("#question", "4 kg on slope 30°, μ = 0.25 — rope over pulley — 5 kg hanging");
       await page.click("#solve");
       await expect(page.locator(".graphs svg")).toHaveCount(2);
       await check("solution");

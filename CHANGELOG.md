@@ -2,23 +2,24 @@
 
 ## 1.0.0
 
-The app now starts from the student's own question, and the web page is its front door.
+Pick a picture, type in your numbers: the web page is the app's new front door.
 
 ### New
 
 - **Web app** that runs in the browser, on phones too, and works offline after the first visit. Nothing that is typed leaves the device
-- **Paste a homework question** in ordinary words. The app says the problem again in its own words, so that a wrong reading shows, and names what it assumed
+- **51 set-ups to pick from**, each with a picture and a box for every number
 - **Let me try first**: draw the forces on an empty block and have every arrow marked with a reason, decide whether it moves, then work through the steps with hints. Wrong answers are matched with the usual mistakes
 - **Another one like this**: a new problem of the same kind
-- A question that cannot be read leads to the nearest set-up, or can be copied for an AI chat to translate
+- For a question in words, a button copies it for an AI chat to translate into the short form
 - **Links to a problem**, also ones that begin with trying, for teachers
-- Drafts, half-finished tries and the original question survive a reload
+- Drafts and half-finished tries survive a reload
 - Worked examples as pages of their own
 - Unknown values: `?` for a mass, angle, coefficient, force, resistance or stiffness, found from a given acceleration, constant speed, the point of slipping, a period, or speeds, distances and times
 - Letters instead of numbers, with formulas as answers, and problems without a mass
 - Touching blocks, tow-bars, walls, resistances and brakes, blocks that land, lifts, boxes on lorries, stacked blocks, ropes at angles, resultants, movable pulleys
 - When many values keep something at rest, the other forces are given as ranges too
 - In the desktop app, text that has not been solved yet is kept and asked about, and exports never leave a damaged file behind
+- The short form is more forgiving: commas may stand for dashes, and friction typed after a hanging block goes to the block it can belong to
 - Answers to three significant figures with the working to four; a choice of figures, g and symbols
 
 ### Fixed

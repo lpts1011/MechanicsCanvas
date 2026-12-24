@@ -102,7 +102,7 @@ export function otherValues(answers) {
 }
 
 // Answers a click on a button in the button itself, for a moment.
-function say(target, words) {
+export function say(target, words) {
   target.dataset.usual ??= target.textContent;
   target.textContent = words;
   announce(words);
@@ -138,7 +138,7 @@ export function anotherButton(app) {
 
 export function renderSolution(app) {
   const {engine, state, settings} = app;
-  const {solution, text, question} = state;
+  const {solution, text} = state;
   const figures = Number(settings.figures);
   const friction = knownFriction(solution);
   const asked = solution.answers.filter((answer) => answer.asked);
@@ -157,7 +157,7 @@ export function renderSolution(app) {
 
   // Fetched beforehand: some browsers only allow copying straight after the click.
   let plain = "";
-  const fetching = engine.call("as_text", text, question).then((found) => (plain = found));
+  const fetching = engine.call("as_text", text).then((found) => (plain = found));
   fetching.catch((error) => console.warn(error));
 
   const graphs = h("div", {});
@@ -216,7 +216,7 @@ export function renderSolution(app) {
         "div",
         {class: "actions"},
         anotherButton(app),
-        button("Copy link", (event) => copyLink(event, {text, question})),
+        button("Copy link", (event) => copyLink(event, {text})),
         button("Copy as text", async (event) => {
           const target = event.currentTarget;
           if (!plain) await fetching;
@@ -230,7 +230,7 @@ export function renderSolution(app) {
         "For teachers: ",
         button(
           "Copy link that starts with trying",
-          (event) => copyLink(event, {text, question, tryFirst: true}),
+          (event) => copyLink(event, {text, tryFirst: true}),
           {class: "link"}
         )
       )

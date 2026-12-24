@@ -7,7 +7,13 @@ import pytest
 from problems import random_problem
 
 from mechanicscanvas.domain.problem import After, Place, ProblemError
-from mechanicscanvas.study.notation import EXAMPLE, parse_problem, write_problem
+from mechanicscanvas.study.notation import (
+    EXAMPLE,
+    parse_problem,
+    parse_with_notes,
+    write,
+    write_problem,
+)
 
 
 def test_reads_the_example() -> None:
@@ -83,3 +89,70 @@ def test_settings_can_stand_anywhere() -> None:
     problem = parse_problem("5 kg on floor, g = 10 — rope — 2 kg on floor, F = 3 N; after 2 m")
     assert problem.g == 10
     assert problem.after == After(2, "m")
+
+
+@pytest.mark.parametrize(
+    ("typed", "read", "says"),
+    [
+        (
+            "5 kg on slope 30°, — rope over pulley — 3 kg hanging, mu is 0.3",
+            "5 kg on slope 30°, μ = 0.3 — rope over pulley — 3 kg hanging",
+            "The friction, μ = 0.3, was put on A, the only block it can belong to.",
+        ),
+        (
+            "5 kg on slope 30, rope over pulley, 3 kg hanging, mu 0.3",
+            "5 kg on slope 30°, μ = 0.3 — rope over pulley — 3 kg hanging",
+            "was put on A",
+        ),
+        (
+            "m on slope θ, rope over pulley, 2m hanging, μ = μ",
+            "m on slope θ, μ = μ — rope over pulley — 2m hanging",
+            "was put on A",
+        ),
+        (
+            "3 kg hanging — rope over pulley — 5 kg box on floor; μs = 0.3, μk = 0.2",
+            "3 kg hanging — rope over pulley — 5 kg on floor, μs = 0.3, μk = 0.2",
+            "",
+        ),
+        (
+            "2 kg on floor — rope — 3 kg on floor, F = 20 N right; μ = 0.2",
+            "2 kg on floor, μ = 0.2 — rope — 3 kg on floor, μ = 0.2, F = 20 N right",
+            "was put on A and B, the blocks on a surface.",
+        ),
+        (
+            "2 kg on floor — rope — 3 kg on floor, F = 20 N right; μs = 0.3, μk = 0.2",
+            "2 kg on floor, μs = 0.3, μk = 0.2 — rope — 3 kg on floor, μs = 0.3, μk = 0.2, F = 20 N right",
+            "was put on A and B",
+        ),
+        (
+            "wall, spring k = 200 N/m, stretched 10 cm, 2 kg on floor",
+            "wall — spring k = 200 N/m, stretched 10 cm — 2 kg on floor",
+            "",
+        ),
+    ],
+)
+def test_friction_finds_its_block_and_commas_may_stand_for_dashes(
+    typed: str, read: str, says: str
+) -> None:
+    case, notes = parse_with_notes(typed)
+    assert write(case) == read
+    assert says in " ".join(notes)
+
+
+@pytest.mark.parametrize(
+    ("typed", "says"),
+    [
+        (
+            "2 kg on floor — rope — 3 kg on floor — rope over pulley — 4 kg hanging, μ = 0.2",
+            "several lie on a surface",
+        ),
+        ("2 kg hanging — rope over pulley — 4 kg hanging, μ = 0.2", "Block B hangs in the air"),
+        (
+            "2 kg on smooth floor — rope over pulley — 4 kg hanging, μ = 0.2",
+            "Block B hangs in the air",
+        ),
+    ],
+)
+def test_friction_that_fits_no_block_or_several_is_refused(typed: str, says: str) -> None:
+    with pytest.raises(ProblemError, match=says):
+        parse_with_notes(typed)

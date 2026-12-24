@@ -115,6 +115,7 @@ test("the steps keep the numbers that the remarks mention", async ({page}) => {
 
 test("keyboard only", async ({page}) => {
   await page.goto("./");
+  await page.locator("#question").focus();
   await page.keyboard.type(SLOPE);
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");

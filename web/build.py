@@ -109,11 +109,9 @@ def pieces(line: str) -> list[tuple[str, str]]:
 # ----- Pieces of a page -----------------------------------------------------------------------
 
 
-def app_link(text: str, question: str = "", *, first: bool = False) -> str:
+def app_link(text: str, *, first: bool = False) -> str:
     """The fragment that opens a problem in the app, as js/links.js writes it."""
     parts = [f"p={quote(text, safe='')}"]
-    if question:
-        parts.append(f"q={quote(question, safe='')}")
     if first:
         parts.append("try=1")
     return "#" + "&".join(parts)
@@ -267,12 +265,8 @@ def problem_page(page: Page) -> str:
         if rest
         else ""
     )
-    # The app warns about a question that it reads as something else, so that one stays here.
-    reading = api.read(page.question)
-    same = reading["ok"] and reading["text"].split("; find")[0] == page.text.split("; find")[0]
-    question = page.question if same else ""
-    changing = app_link(page.text, question)
-    trying = app_link(page.text, question, first=True)
+    changing = app_link(page.text)
+    trying = app_link(page.text, first=True)
     opening = "Open in the app" if found["letters"] else "Change the numbers"
     # Its title is the headline, which can hold a formula.
     picture = picture_html(plain(found["picture"]))
@@ -338,7 +332,7 @@ def cards_html(out: Path) -> str:
         )
     # js/topics.js shows one topic at a time; without JavaScript all of them are there.
     return "".join(
-        f'<div class="topic{"" if n else " open"}"><h3>{escape(group)}</h3>'
+        f'<div class="topic{"" if n else " open"}"><h2>{escape(group)}</h2>'
         f'<ul class="cards">{"".join(items)}</ul></div>'
         for n, (group, items) in enumerate(groups.items())
     )

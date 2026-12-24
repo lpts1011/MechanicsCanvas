@@ -1,7 +1,7 @@
 // Layout, printing, the static pages, and the two renderers for lines of working.
 const {execFileSync} = require("node:child_process");
 const path = require("node:path");
-const {test, expect, SLOPE, PULLEY, openProblem} = require("./helpers");
+const {test, expect, SLOPE, PULLEY, link, openProblem} = require("./helpers");
 
 const PYTHON = process.env.PYTHON || "python3";
 const THREE = "2 kg on floor, μ = 0.1 — rope — 3 kg on floor, μ = 0.1 — rope — 5 kg on floor, μ = 0.1, F = 40 N right";
@@ -21,8 +21,11 @@ test.describe("on a phone", () => {
           .map((node) => node.outerHTML.slice(0, 90))
       );
     await page.goto("./");
-    expect(await overflow(page)).toBe(0);
-    expect(await small()).toEqual([]);
+    for (const topic of await page.locator(".examples .tab").all()) {
+      await topic.click();
+      expect(await overflow(page)).toBe(0);
+      expect(await small()).toEqual([]);
+    }
     for (const text of [PULLEY, THREE, LONG, "3 kg on slope 25°, μ = 0.1, v = 4 m/s up; after 1 s"]) {
       for (const more of ["", "&try=1"]) {
         await page.goto("about:blank");
@@ -71,6 +74,27 @@ test.describe("on a small phone", () => {
     expect(await overflow(page)).toBe(0);
   });
 });
+
+for (const width of [1280, 375]) {
+  test(`every set-up shows its boxes without scrolling, ${width} wide`, async ({page}) => {
+    await page.setViewportSize({width, height: 800});
+    await page.goto("./");
+    // Large enough to recognise the situation, and some of them in sight at once.
+    const picture = await page.locator(".card img").first().boundingBox();
+    expect(picture.width).toBeGreaterThan(140);
+    expect(picture.y + picture.height).toBeLessThan(800);
+    const texts = await page.locator(".card").evaluateAll((all) => all.map((card) => card.dataset.text));
+    expect(texts.length).toBe(51);
+    for (const text of texts) {
+      await page.goto(`./${link(text)}`);
+      await expect(page).toHaveTitle(`${text} · MechanicsCanvas`);
+      const {y, height} = await page.locator(".fields").boundingBox();
+      expect(y + height, text).toBeLessThan(800);
+      expect(await page.locator(".field").count(), text).toBeGreaterThan(0);
+      expect(await overflow(page), text).toBe(0);
+    }
+  });
+}
 
 test("two columns on a wide screen, and the picture stays in sight", async ({page}) => {
   await openProblem(page, PULLEY);
@@ -134,10 +158,10 @@ test("a worked example opens in the app, and its links lead somewhere", async ({
   }
   await page.click("text=Try it yourself");
   await expect(page.locator(".trying")).toBeVisible();
-  await expect(page.locator(".question .words")).toContainText("is connected by a light rope");
+  await expect(page.locator(".question .words")).toContainText("which hangs freely");
 });
 
-test("no worked example opens in the app with a warning about its question", async ({page}) => {
+test("every worked example opens in the app", async ({page}) => {
   await page.goto("problems/");
   const cards = await page.locator("a.card").evaluateAll((all) => all.map((a) => a.href));
   const links = [];
@@ -146,26 +170,11 @@ test("no worked example opens in the app with a warning about its question", asy
     links.push(await page.getByText("Try it yourself").evaluate((a) => a.href));
   }
   for (const link of links) {
+    expect(link).not.toContain("q=");
     await page.goto(link);
     await expect(page).toHaveTitle(/·/);
     await expect(page.locator(".trying")).toBeVisible();
-    await expect(page.locator(".notes q"), link).toHaveCount(0);
   }
-});
-
-test("no question on the pages is read as another problem", async () => {
-  const script = `
-import json, sys
-sys.path[:0] = [${JSON.stringify(path.resolve(__dirname, ".."))}]
-import build
-reading = [(page, build.api.read(page.question)) for page in build.PAGES]
-print(json.dumps([[p.slug, r.get("error", ""), r.get("text", "").split("; find")[0] == p.text.split("; find")[0]] for p, r in reading]))
-`;
-  const found = JSON.parse(execFileSync(PYTHON, ["-c", script], {encoding: "utf8"}));
-  // A question that cannot be read from words yet is solved from its exact text. That is allowed
-  // for a few; reading one as another problem is not.
-  expect(found.filter(([, error, same]) => !error && !same)).toEqual([]);
-  expect(found.filter(([, error]) => error).length).toBeLessThanOrEqual(4);
 });
 
 test("Python and JavaScript write lines of working the same way", async ({page}) => {

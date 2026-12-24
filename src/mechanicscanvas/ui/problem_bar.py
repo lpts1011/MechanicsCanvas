@@ -1,8 +1,8 @@
-"""The box at the top for typing or pasting a whole problem, and how it was understood."""
+"""The problem at the top of the window: its text in the short form, and its numbers."""
 
 from __future__ import annotations
 
-import logging
+from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QKeyEvent, QKeySequence, QResizeEvent
@@ -12,30 +12,36 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from mechanicscanvas.domain.problem import ProblemError
-from mechanicscanvas.study.notation import EXAMPLE, write
-from mechanicscanvas.study.question import QuestionError
+from mechanicscanvas.study.notation import EXAMPLE, Case, WordsError, parse_with_notes, write
 
-from .entry import Entry, read_entry
+from .numbers import NumbersRow
 from .rich_text import formula
 
-_LOG = logging.getLogger(__name__)
 _ENTER = (Qt.Key.Key_Return, Qt.Key.Key_Enter)
 
 
+@dataclass(frozen=True, slots=True)
+class Entry:
+    """One problem as the window holds it."""
+
+    case: Case
+    #: What was assumed or converted while reading it, or the question in words.
+    notes: tuple[str, ...] = ()
+
+
 class ProblemEdit(QPlainTextEdit):
-    """Two or three lines that wrap. Enter solves; Shift+Enter starts a new line."""
+    """One to three lines that wrap. Enter solves; Shift+Enter starts a new line."""
 
     submitted = Signal()
     #: Escape: put back what was there before typing.
     reverted = Signal()
 
-    LINES = (2, 3)
+    LINES = (1, 3)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -67,6 +73,9 @@ class ProblemEdit(QPlainTextEdit):
         return QSize(400, self.minimumHeight())
 
     def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.ToolTip and self.hasFocus() and self.toPlainText():
+            # Someone is typing: the hint would cover what the window says about it.
+            return True
         if event.type() == QEvent.Type.ShortcutOverride and isinstance(event, QKeyEvent):
             history = self.document()
             if event.key() == Qt.Key.Key_Escape and history.isModified():
@@ -94,6 +103,7 @@ class ProblemEdit(QPlainTextEdit):
 class ProblemBar(QWidget):
     solve_requested = Signal(object)  # Entry
     find_requested = Signal()
+    examples_requested = Signal()
     #: Whether the text now differs from the problem that is shown.
     changed = Signal(bool)
 
@@ -101,7 +111,6 @@ class ProblemBar(QWidget):
         super().__init__(parent)
         self.entry: Entry | None = None
         self._stale = False
-        self._example = ""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
         layout.setSpacing(4)
@@ -111,12 +120,9 @@ class ProblemBar(QWidget):
         label.setObjectName("sectionTitle")
         row.addWidget(label, 0, Qt.AlignmentFlag.AlignTop)
         self.edit = ProblemEdit()
-        self.edit.setPlaceholderText(
-            f"Paste your question here, or write it in the short form: {EXAMPLE}"
-        )
+        self.edit.setPlaceholderText(f"Open an example, or write the short form: {EXAMPLE}")
         self.edit.setToolTip(
-            "Type or paste a question and press Enter. Shift+Enter starts a new line.\n\n"
-            "There is also a short form:\n"
+            "Write a problem in the short form and press Enter.\n\n"
             "Blocks:   5 kg on floor      5 kg on slope 30°      5 kg hanging\n"
             "Between them:   — rope —      — rope over pulley —      — touching —      — rod —\n"
             "At an end:   wall — rope —      wall — spring k = 200 N/m, stretched 10 cm —\n"
@@ -126,7 +132,13 @@ class ProblemBar(QWidget):
             "Type a dash as -- or as a minus sign with spaces around it."
         )
         label.setBuddy(self.edit)
-        row.addWidget(self.edit, 1)
+        column = QVBoxLayout()
+        column.setSpacing(5)
+        column.addWidget(self.edit)
+        self.numbers = NumbersRow()
+        column.addWidget(self.numbers)
+        column.addStretch()
+        row.addLayout(column, 1)
         buttons = QVBoxLayout()
         buttons.setSpacing(4)
         self.solve_button = QPushButton("Solve")
@@ -144,43 +156,32 @@ class ProblemBar(QWidget):
         row.addLayout(buttons)
         layout.addLayout(row)
 
-        # How the question was read, and its other parts.
-        self.reading = QWidget()
-        reading_row = QHBoxLayout(self.reading)
-        reading_row.setContentsMargins(0, 0, 0, 0)
-        reading_row.setSpacing(6)
-        self._parts = QHBoxLayout()
-        self._parts.setSpacing(3)
-        reading_row.addLayout(self._parts)
-        self.read_as = QLabel()
-        self.read_as.setObjectName("reading")
-        self.read_as.setWordWrap(True)
-        self.read_as.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        reading_row.addWidget(self.read_as, 1)
-        self.short_button = QToolButton()
-        self.short_button.setText("Edit short form")
-        self.short_button.setToolTip("Put the short form in the box, to change it by hand")
-        reading_row.addWidget(self.short_button, 0, Qt.AlignmentFlag.AlignTop)
-        self.reading.hide()
-        layout.addWidget(self.reading)
-        self.part_buttons: list[QToolButton] = []
+        self.notes = QLabel()
+        self.notes.setObjectName("reading")
+        self.notes.setWordWrap(True)
+        self.notes.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.notes.hide()
+        layout.addWidget(self.notes)
 
+        error_row = QHBoxLayout()
         self.error = QLabel()
         self.error.setObjectName("errorText")
         self.error.setWordWrap(True)
         self.error.hide()
-        layout.addWidget(self.error)
-        self.example_button = QToolButton()
-        self.example_button.hide()
-        layout.addWidget(self.example_button)
+        error_row.addWidget(self.error, 1)
+        self.examples_button = QPushButton("Examples")
+        self.examples_button.setToolTip("Pick the picture that looks like your question")
+        self.examples_button.hide()
+        error_row.addWidget(self.examples_button)
+        layout.addLayout(error_row)
 
         self.edit.submitted.connect(self.solve)
         self.edit.reverted.connect(self.revert)
         self.edit.textChanged.connect(self._text_changed)
         self.solve_button.clicked.connect(self.solve)
         self.find_button.clicked.connect(self.find_requested.emit)
-        self.short_button.clicked.connect(self._use_short_form)
-        self.example_button.clicked.connect(lambda: self.put_text(self._example))
+        self.examples_button.clicked.connect(self.examples_requested.emit)
+        self.numbers.trouble.connect(self.show_error)
 
     # ----- Showing ----------------------------------------------------------------------
 
@@ -192,49 +193,24 @@ class ProblemBar(QWidget):
         return self._stale
 
     def show_entry(self, entry: Entry) -> None:
-        """Show the text of the current problem and how it was read."""
+        """Show the text and the numbers of the current problem."""
         self.entry = entry
-        self.edit.setPlainText(entry.text)
+        self.edit.setPlainText(write(entry.case))
         self.edit.document().setModified(False)
         self.show_error("")
-        self._show_reading(entry)
+        self.numbers.show_case(entry.case)
+        self.notes.setText("<br>".join(formula(note) for note in entry.notes))
+        self.notes.setVisible(bool(entry.notes))
         self._text_changed()
 
-    def _show_reading(self, entry: Entry) -> None:
-        for button in self.part_buttons:
-            self._parts.removeWidget(button)
-            button.hide()
-            button.deleteLater()
-        self.part_buttons = []
-        for number, part in enumerate(entry.parts):
-            button = QToolButton()
-            button.setObjectName("segment")
-            button.setText(part.name)
-            button.setToolTip(f"Show this part of the question: {write(part.case)}")
-            button.setCheckable(True)
-            button.setChecked(number == entry.part)
-            button.clicked.connect(
-                lambda _checked=False, number=number: self.solve_requested.emit(
-                    entry.turned_to(number)
-                )
-            )
-            self._parts.addWidget(button)
-            self.part_buttons.append(button)
-        lines = []
-        if entry.words:
-            lines.append(f"<b>Read as:</b> {formula(write(entry.case))}")
-        lines += [formula(note) for note in entry.notes_shown]
-        self.read_as.setText("<br>".join(lines))
-        self.short_button.setVisible(bool(entry.words))
-        self.reading.setVisible(bool(lines or entry.parts))
-
     def _text_changed(self) -> None:
-        stale = self.entry is not None and self.text().strip() != self.entry.text.strip()
+        stale = self.entry is not None and self.text().strip() != write(self.entry.case)
         if self.error.isVisibleTo(self):
             self.show_error("")
         if stale != self._stale:
             self._stale = stale
-            self.reading.setEnabled(not stale)
+            self.numbers.setEnabled(not stale)
+            self.notes.setEnabled(not stale)
             self.changed.emit(stale)
 
     def revert(self) -> None:
@@ -248,44 +224,25 @@ class ProblemBar(QWidget):
         cursor.insertText(text)
         self.edit.setFocus()
 
-    def _use_short_form(self) -> None:
-        if self.entry is not None:
-            self.put_text(write(self.entry.case))
-
     def focus_text(self) -> None:
         self.edit.setFocus()
         self.edit.selectAll()
 
-    def show_error(self, text: str, example: str = "") -> None:
+    def show_error(self, text: str, *, in_words: bool = False) -> None:
         self.error.setText(text)
         self.error.setVisible(bool(text))
-        if text:
-            # "Read as" is about the text before this one.
-            self.reading.hide()
-        self._example = example
-        self.example_button.setText(f"Start from: {example}")
-        self.example_button.setVisible(bool(example))
+        self.examples_button.setVisible(in_words)
 
     # ----- Solving ----------------------------------------------------------------------
 
     def solve(self) -> None:
         if self.entry is not None and not self._stale:
-            self.solve_requested.emit(self.entry)
+            if self.numbers.finish():
+                self.solve_requested.emit(self.entry)
             return
         try:
-            entry = read_entry(self.text())
-        except QuestionError as error:
-            found = "; ".join(fact.means for fact in error.facts)
-            text = str(error) + (f"\nUnderstood so far: {found}." if found else "")
-            self.show_error(text, error.example)
+            entry = Entry(*parse_with_notes(self.text()))
         except ProblemError as error:
-            self.show_error(str(error))
-        except Exception:
-            # People can type anything. Whatever goes wrong, say something, and keep the cause.
-            _LOG.exception("Could not read: %s", self.text())
-            self.show_error(
-                "This text cannot be read. Try it in other words, or in the short form."
-            )
+            self.show_error(str(error), in_words=isinstance(error, WordsError))
         else:
-            self.show_error("")
             self.solve_requested.emit(entry)

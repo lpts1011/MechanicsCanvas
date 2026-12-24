@@ -3,6 +3,7 @@ const base = require("@playwright/test");
 
 const SLOPE = "5 kg on slope 30°, μ = 0.2";
 const PULLEY = "5 kg on slope 30°, μ = 0.2 — rope over pulley — 3 kg hanging";
+// A question in words, which the page does not read.
 const QUESTION =
   "A 4 kg block on a rough slope inclined at 30° is connected by a light rope over a smooth " +
   "pulley to a 5 kg block that hangs freely. The coefficient of friction is 0.25. Find the " +

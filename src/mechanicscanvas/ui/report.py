@@ -79,7 +79,6 @@ def export_pdf(
     *,
     title: str,
     typed: str,
-    read_as: str = "",
     forces: bool = True,
 ) -> None:
     buffer = _memory()
@@ -116,12 +115,10 @@ def export_pdf(
             f'height="{round(across * HEIGHT / WIDTH)}"></td>'
         )
     rows = "".join(f"<tr>{''.join(cells[n : n + 2])}</tr>" for n in range(0, len(cells), 2))
-    question = formula(typed).replace("\n", "<br>")
     set_rich(
         document,
-        f"<h2>{escape(title)}</h2><p>{question}</p>"
-        + (f"<p>Read as: {formula(read_as)}</p>" if read_as else "")
-        + f'<p align="center"><img src="picture" width="{int(width)}"></p>'
+        f"<h2>{escape(title)}</h2><p>{formula(typed)}</p>"
+        f'<p align="center"><img src="picture" width="{int(width)}"></p>'
         f"<h3>Answer</h3>{asked_html(solution)}"
         f"<h3>Solution steps</h3>{steps_html(solution, links=False)}"
         f"<h3>All results</h3>{results_html(solution)}"

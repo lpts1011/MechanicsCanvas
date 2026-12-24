@@ -66,7 +66,7 @@ from mechanicscanvas.study.worked import solve
 from .answer_box import AnswerBox
 from .changes import USUAL_WAY, filled_in, still_asked
 from .details_panel import DetailsPanel
-from .entry import Entry, read_entry, saved_entry
+from .examples_dialog import ExamplesDialog
 from .free_body import FreeBodyPanel
 from .goal_dialog import GoalDialog
 from .graphs import GraphView, moment_text
@@ -75,7 +75,7 @@ from .icons import icon
 from .palette import PartPalette
 from .picture_view import PictureView
 from .playback import PlaybackController
-from .problem_bar import ProblemBar
+from .problem_bar import Entry, ProblemBar
 from .report import export_pdf, export_png
 from .rich_text import formula
 from .session_store import Recovery, SessionStore
@@ -117,7 +117,7 @@ def _reason(error: OSError) -> str:
 
 
 class MainWindow(QMainWindow):
-    """The question at the top, the picture under it, and the working below that."""
+    """The problem at the top, the picture under it, and the working below that."""
 
     #: How often unsaved work is copied to the autosave file.
     AUTOSAVE_MS = 30_000
@@ -130,7 +130,7 @@ class MainWindow(QMainWindow):
         self._recovered = False
         self.setMinimumSize(1000, 640)
         self._fit_to_screen(1440, 920)
-        self.entry = read_entry(EXAMPLE)
+        self.entry = Entry(parse(EXAMPLE))
         self.solution: Solution | None = None
         self._trouble = ""
         #: What the picture was made from, and the picture.
@@ -140,12 +140,13 @@ class MainWindow(QMainWindow):
         self._timeline: Motion | None = None
         self._undo: list[Entry] = []
         self._redo: list[Entry] = []
-        #: The problem and its words, as they were last saved or opened.
-        self._saved = (self.entry.case, self.entry.words)
+        #: The problem as it was last saved or opened.
+        self._saved = self.entry.case
         self._current_path: Path | None = None
         self._untitled_name = "Untitled"
         self._help_dialog: HelpDialog | None = None
         self._goal_dialog: GoalDialog | None = None
+        self._examples_dialog: ExamplesDialog | None = None
         self._shown_once = False
 
         self.view = PictureView()
@@ -322,10 +323,16 @@ class MainWindow(QMainWindow):
             "Quit MechanicsCanvas", self.close, "Quit MechanicsCanvas", [keys.Quit]
         )
         self.quit_action.setMenuRole(QAction.MenuRole.QuitRole)
+        self.examples_action = make(
+            "Examples",
+            self.show_examples,
+            "Pick the picture that looks like your question",
+            icon_name="examples",
+        )
         self.guide_action = make(
             "Quick Start Guide",
             self.show_quick_start,
-            "How to type, build and read a problem",
+            "How to start, build and read a problem",
             [keys.HelpContents, "F1"],
             button_text="Help",
             icon_name="help",
@@ -380,7 +387,7 @@ class MainWindow(QMainWindow):
             action = size_menu.addAction(name)
             action.setCheckable(True)
             action.setData(size)
-            action.setStatusTip("The size of the question, the steps and the answers")
+            action.setStatusTip("The size of the problem, the steps and the answers")
             action.triggered.connect(lambda _checked=False, size=size: self.set_text_size(size))
             self.size_actions.addAction(action)
         view_menu.addSeparator()
@@ -435,15 +442,7 @@ class MainWindow(QMainWindow):
         self.time_bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(self.time_bar)
         toolbar.addSeparator()
-        examples = QToolButton()
-        examples.setText("Examples")
-        examples.setIcon(icon("examples"))
-        examples.setToolButtonStyle(toolbar.toolButtonStyle())
-        examples.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        examples.setToolTip("Open a ready-made problem")
-        examples.setMenu(self.examples_menu)
-        toolbar.addWidget(examples)
-        toolbar.addAction(self.guide_action)
+        toolbar.addActions([self.examples_action, self.guide_action])
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -557,6 +556,8 @@ class MainWindow(QMainWindow):
         self.palette_rail.part_clicked.connect(self.add_part)
         self.bar.solve_requested.connect(self._solve_typed)
         self.bar.find_requested.connect(self.find_value)
+        self.bar.examples_requested.connect(self.show_examples)
+        self.bar.numbers.problem_changed.connect(self.change_problem)
         self.bar.changed.connect(self._text_changed)
         self.bar.edit.textChanged.connect(self._update_title)
         self.steps.step_selected.connect(self.view.light)
@@ -607,10 +608,10 @@ class MainWindow(QMainWindow):
         self._change_entry(entry, selected=self.view.selected if selected is None else selected)
 
     def _change_entry(self, entry: Entry, *, selected: int = -1) -> None:
-        if entry != self.entry:
+        if entry.case != self.problem:
             self._undo.append(self.entry)
             self._redo.clear()
-            self.entry = entry
+        self.entry = entry
         self._show_problem(selected=selected)
 
     def _solve_typed(self, entry: Entry) -> None:
@@ -721,9 +722,8 @@ class MainWindow(QMainWindow):
         if case == self.problem:
             self.statusBar().showMessage("There is no other version of this problem.", 6000)
             return
-        words = describe(case)
         self.one_by_one_action.setChecked(True)
-        self._change_entry(Entry(case, "" if words == write(case) else words))
+        self._change_entry(Entry(case, (describe(case),)))
         self.view.fit()
         self.statusBar().showMessage("Try this one yourself. Open a step when you are stuck.", 8000)
 
@@ -877,7 +877,7 @@ class MainWindow(QMainWindow):
         self.steps.set_one_by_one(on)
 
     def set_text_size(self, size: int) -> None:
-        """How large the question, the steps and the answers are; remembered."""
+        """How large the problem, the steps and the answers are; remembered."""
         if size not in (known for _, known in TEXT_SIZES):
             size = READING_SIZE
         for action in self.size_actions.actions():
@@ -924,7 +924,7 @@ class MainWindow(QMainWindow):
     def copy_solution(self) -> None:
         if self.solution is None:
             return
-        QGuiApplication.clipboard().setText(solution_text(self.solution, self.entry.text))
+        QGuiApplication.clipboard().setText(solution_text(self.solution, write(self.problem)))
         self.statusBar().showMessage("Solution copied", 4000)
 
     def _export_path(self, title: str, suffix: str, kind: str) -> Path | None:
@@ -961,8 +961,7 @@ class MainWindow(QMainWindow):
             Picture(self.solution),
             self.solution,
             title=title,
-            typed=self.entry.text,
-            read_as=write(self.problem) if self.entry.words else "",
+            typed=write(self.problem),
             forces=self.forces_action.isChecked(),
         )
 
@@ -980,7 +979,7 @@ class MainWindow(QMainWindow):
     def has_unsaved_changes(self) -> bool:
         if self._recovered or self._unsolved_text():
             return True
-        return (self.problem, self.entry.words) != self._saved
+        return self.problem != self._saved
 
     def _unsolved_text(self) -> str:
         """What was typed but not solved yet."""
@@ -1008,7 +1007,7 @@ class MainWindow(QMainWindow):
         self._redo.clear()
         self._recovered = False
         self.entry = entry
-        self._saved = (entry.case, entry.words)
+        self._saved = entry.case
         self._current_path = path
         self._untitled_name = name
         self._show_problem(selected=-1)
@@ -1019,9 +1018,17 @@ class MainWindow(QMainWindow):
             self._replace_problem(Entry(parse(_NEW)), None)
             self.bar.focus_text()
 
+    def show_examples(self) -> None:
+        """The ready-made problems as pictures."""
+        if self._examples_dialog is None:
+            self._examples_dialog = ExamplesDialog(self)
+            self._examples_dialog.chosen.connect(self.open_example)
+        self._examples_dialog.open()
+
     def open_example(self, example: Example) -> None:
         if self._confirm_discard_changes():
             self._replace_problem(Entry(parse(example.text)), None, example.title)
+            self.bar.numbers.focus_first()
 
     def open_file(self) -> None:
         folder = self._current_path.parent if self._current_path is not None else Path.home()
@@ -1037,12 +1044,14 @@ class MainWindow(QMainWindow):
         except ProblemFileError as error:
             QMessageBox.critical(self, "Could not open", str(error))
             return False
-        self._replace_problem(saved_entry(saved.case, saved.question), path)
+        self._replace_problem(Entry(saved.case), path)
         self.store.add_recent(path)
         return True
 
     def _solve_before_saving(self) -> bool:
         """What is saved is the problem that is shown, so solve what was typed first."""
+        if not self.bar.numbers.finish():
+            return False
         if self.bar.is_stale:
             self.bar.solve()
         if self.bar.is_stale:
@@ -1073,12 +1082,12 @@ class MainWindow(QMainWindow):
 
     def _write_problem(self, path: Path) -> bool:
         try:
-            save_problem(path, self.problem, self.entry.words)
+            save_problem(path, self.problem)
         except OSError as error:
             QMessageBox.critical(self, "Could not save", f"{path.name}: {_reason(error)}.")
             return False
         self._current_path = path
-        self._saved = (self.problem, self.entry.words)
+        self._saved = self.problem
         self._recovered = False
         self.store.add_recent(path)
         self.store.clear_autosave()
@@ -1145,7 +1154,6 @@ class MainWindow(QMainWindow):
                 self.problem,
                 self._current_path,
                 self._document_name(),
-                self.entry.words,
                 self._unsolved_text(),
             )
         else:
@@ -1177,9 +1185,7 @@ class MainWindow(QMainWindow):
             except ProblemFileError:
                 self.store.clear_autosave()
                 return False
-            self._replace_problem(
-                saved_entry(saved.case, saved.question), recovery.source, recovery.name
-            )
+            self._replace_problem(Entry(saved.case), recovery.source, recovery.name)
             self._recovered = True
             if saved.typed:
                 self.bar.put_text(saved.typed)

@@ -1,75 +1,10 @@
-// The question with what was understood, how it was read, its parts, and its numbers in boxes.
+// The numbers of the problem in boxes, and the problem in words.
 import {button, h} from "./dom.js";
-import {gOf} from "./links.js";
 import {line} from "./markup.js";
 
-// The text with the understood words underlined. Python counts whole characters, so do we.
-export function understood(text, facts) {
-  const letters = Array.from(text);
-  const place = h("p", {class: "words"});
-  let at = 0;
-  for (const fact of [...facts].sort((a, b) => a.start - b.start)) {
-    if (fact.start < at || fact.end <= fact.start) continue;
-    place.append(
-      letters.slice(at, fact.start).join(""),
-      h("span", {class: "fact", title: fact.means}, letters.slice(fact.start, fact.end).join(""))
-    );
-    at = fact.end;
-  }
-  place.append(letters.slice(at).join(""));
-  return place;
-}
-
-export function meanings(facts) {
-  if (!facts.length) return null;
-  return h("ul", {class: "facts"}, facts.map((fact) => line("li", fact.means)));
-}
-
-// What was assumed or not read. Some of it holds for the first part only.
-export function notesOf({reading, text}) {
-  if (!reading) return [];
-  const first = text === reading.text || !reading.others.some((part) => part.text === text);
-  return first ? reading.notes : reading.notes.filter((note) => !reading.own_notes.includes(note));
-}
-
-// Always in sight, right under the question.
-function pleaseCheck(...content) {
-  return h("div", {class: "notes"}, h("p", {}, h("strong", {}, "Please check")), ...content);
-}
-
-// The way back to the question in words, when this is no longer its problem.
-function wayBack(app) {
-  const {question, text, linked} = app.state.original;
-  // It could not be read, so there is nothing to go back to; the text itself is still kept.
-  if (!linked && !text) return null;
-  if (!linked) {
-    return h(
-      "p",
-      {class: "way-back"},
-      "You changed the problem in your question. ",
-      button("Back to your question", () => app.back(), {class: "link"})
-    );
-  }
-  return pleaseCheck(
-    h(
-      "p",
-      {},
-      text
-        ? "This link came with a question that is now read as a different problem, so the solution " +
-            "below does not answer it: "
-        : "This link came with a question that I cannot read, so I cannot tell whether it is the " +
-            "problem above: ",
-      h("q", {}, question)
-    ),
-    text
-      ? h("p", {class: "actions"}, button("Solve the question as it is read now", () => app.back()))
-      : null
-  );
-}
-
-// Links and old problems keep their own g, whatever is chosen in Settings.
+// Links and typed problems keep their own g, whatever is chosen in Settings.
 function otherG({text, solution}, chosen) {
-  const own = gOf(text);
+  const own = /;\s*g = ([\d.]+)/.exec(text)?.[1] ?? "9.8";
   if (Number(own) === Number(chosen)) return null;
   // Not every problem needs it.
   const number = new RegExp(`(?<![\\d.])${own.replace(".", "\\.")}(?![\\d.]*\\d)`);
@@ -81,42 +16,8 @@ function otherG({text, solution}, chosen) {
   );
 }
 
-// The problem that is solved below, said again by the app: a wrong reading shows at once.
-function inOtherWords(words) {
-  return h("div", {class: "reading"}, h("p", {}, h("strong", {}, "I read this as: ")), line("p", words));
-}
-
 export function renderQuestion(app) {
-  const {state} = app;
-  const {solution, reading, question, text} = state;
-  const notes = notesOf(state);
-
-  const words = question
-    ? understood(question, reading?.facts ?? [])
-    : line("p", solution.words, {class: "words"});
-  const facts = question && reading?.facts.length ? reading.facts : [];
-
-  const parts = [];
-  if (reading?.others.length) {
-    parts.push(
-      h(
-        "div",
-        {class: "tabs", role: "group", "aria-label": "Parts of the question"},
-        [reading, ...reading.others].map((part) =>
-          h(
-            "button",
-            {
-              type: "button",
-              class: "tab",
-              "aria-pressed": String(part.text === text),
-              onclick: () => part.text !== text && app.go({...state, text: part.text}),
-            },
-            part.name
-          )
-        )
-      )
-    );
-  }
+  const {solution, notes, text} = app.state;
 
   const exact = h("input", {
     type: "text",
@@ -130,7 +31,7 @@ export function renderQuestion(app) {
   const editor = h(
     "details",
     {class: "exact"},
-    h("summary", {id: "edit-text"}, question ? "Edit it as text" : "Edit as text"),
+    h("summary", {id: "edit-text"}, "Edit as text"),
     h(
       "form",
       {
@@ -140,7 +41,7 @@ export function renderQuestion(app) {
           else app.changeText(exact.value, (message) => fail(app, exact, message));
         },
       },
-      h("label", {for: "exact"}, "The problem in the short exact way"),
+      h("label", {for: "exact"}, "The problem in the short form"),
       h("div", {class: "entry"}, exact, h("button", {class: "button"}, "Solve"))
     )
   );
@@ -148,25 +49,22 @@ export function renderQuestion(app) {
   return h(
     "section",
     {class: "panel question"},
-    h("h1", {}, question ? "Your question" : "The problem"),
-    words,
-    question ? inOtherWords(solution.words) : null,
-    state.original ? wayBack(app) : null,
-    notes.length ? pleaseCheck(h("ul", {}, notes.map((note) => line("li", note)))) : null,
-    facts.length
-      ? h("details", {class: "meanings"}, h("summary", {}, "What I understood"), meanings(facts))
-      : null,
-    parts,
-    solution.fields.length ? numbers(app) : null,
+    h("h1", {}, "Put in your numbers"),
+    numbers(app),
     h("div", {class: "problem-message", role: "alert"}),
-    otherG(state, app.settings.g),
-    h(
-      "div",
-      {class: "question-tools"},
-      question ? h("span", {}, "Not what you meant?") : null,
-      button("Change the question", () => app.editQuestion()),
-      editor
-    )
+    h("p", {class: "now"}, "The problem is now this. Does it say what your question says?"),
+    line("p", solution.words, {class: "words"}),
+    // What was assumed or converted, always in sight.
+    notes.length
+      ? h(
+          "div",
+          {class: "notes"},
+          h("p", {}, h("strong", {}, "Please check")),
+          h("ul", {}, notes.map((note) => line("li", note)))
+        )
+      : null,
+    otherG(app.state, app.settings.g),
+    h("div", {class: "question-tools"}, button("Another set-up", () => app.toStart()), editor)
   );
 }
 
@@ -199,10 +97,9 @@ function putBack(app, input) {
 
 // Every number in a box of its own; a new value is solved on Enter or on leaving the box.
 function numbers(app) {
-  const {state} = app;
-  const {solution} = state;
+  const {solution, tryFirst} = app.state;
   // While someone is trying, the search would do the work for them.
-  const canFind = solution.canFind && !state.tryFirst;
+  const canFind = ({find}) => find && solution.canFind && !tryFirst;
   const boxes = h(
     "div",
     {class: "fields", role: "group", "aria-label": "Numbers you can change"},
@@ -236,7 +133,7 @@ function numbers(app) {
       input.addEventListener("change", send);
       input.addEventListener("blur", () => document.hasFocus() && send());
       input.addEventListener("keydown", (event) => event.key === "Enter" && send());
-      const find = canFind
+      const find = canFind(field)
         ? h(
             "button",
             {
@@ -259,7 +156,7 @@ function numbers(app) {
     })
   );
   const legend = h("p", {class: "legend quiet"}, "Type another number and press Enter to solve it again.");
-  if (canFind) {
+  if (solution.fields.some(canFind)) {
     legend.append(
       " Press ",
       h("span", {class: "sample", "aria-hidden": "true"}, "?"),

@@ -1,6 +1,6 @@
 """Render the README screenshot off screen, at twice the size so it stays sharp.
 
-python scripts/capture_screenshot.py [question or short form] [target.png]
+python scripts/capture_screenshot.py [problem in the short form] [target.png]
 """
 
 from __future__ import annotations

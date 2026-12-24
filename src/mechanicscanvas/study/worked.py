@@ -105,6 +105,11 @@ def _solve_row(problem: Problem) -> Solution:
         # The question is about the swing, not about where it would rest.
         steps = [*settled.steps]
         headline = f"{settled.answers[0].symbol} = {settled.answers[0].text}"
+    elif settled.found and settled.limits is None and writer.analysis.at_rest:
+        answer = settled.answers[0]
+        slips = problem.given is not None and problem.given.kind == "slipping"
+        state = "On the point of slipping" if slips else headline
+        headline = f"{state}, with {answer.symbol} = {answer.text}"
     if settled.limits is not None:
         from .spread import example_of, spread_out
 
@@ -1509,7 +1514,8 @@ class _Writer(Words):
         if period is not None and "period" in self.problem.find:
             return f"It swings with a period of {period.text}"
         stretch = self.analysis.stretch
-        if self.analysis.at_rest and stretch and "x" in self.problem.find:
+        asked = "x" in self.problem.find or not self.problem.find and self.count == 1
+        if self.analysis.at_rest and stretch and asked:
             word = "squashed" if stretch < 0 else "stretched"
             return f"The spring is {word} by {final(abs(stretch), 'm')}"
         if self.analysis.at_rest:

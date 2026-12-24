@@ -8,11 +8,11 @@
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#000080">
 <title>MechanicsCanvas: force problems, step by step</title>
-<meta name="description" content="Paste a force problem and see the forces, then the working: slopes, pulleys, friction, lifts, ropes and springs. Or draw the free-body diagram yourself and have it checked.">
+<meta name="description" content="Pick the picture that looks like your force problem, type in your numbers, and see the forces and the working: slopes, pulleys, friction, lifts, ropes, springs.">
 <link rel="canonical" href="$base">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="MechanicsCanvas">
-<meta property="og:title" content="Paste your force problem. See the forces, then the working.">
+<meta property="og:title" content="Pick the picture. Type in your numbers. See the working.">
 <meta property="og:description" content="Slopes, pulleys, friction, lifts, ropes and springs, with free-body diagrams and every step.">
 <meta property="og:url" content="$base">
 <meta property="og:image" content="${base}icons/preview.png">
@@ -39,21 +39,30 @@ $preload
 
   <main id="main">
     <div id="start">
-      <h1>Paste your force problem. See the forces, then the working.</h1>
-      <form id="ask" class="panel">
-        <label for="question">Your question</label>
-        <textarea id="question" rows="4" autocomplete="off" spellcheck="false" enterkeyhint="enter" placeholder="A 5 kg block rests on a rough slope at 30°. A light rope over a smooth pulley joins it to a 3 kg block that hangs freely. The coefficient of friction is 0.2. Find the tension in the rope."></textarea>
-        <div class="actions">
-          <button type="submit" class="button primary" id="solve" disabled>Solve it</button>
-          <button type="button" class="button" id="try-first" disabled>Let me try first</button>
-          <span class="quiet" id="engine-state">Getting ready…</span>
-        </div>
-        <noscript><p>Solving needs JavaScript. The <a href="problems/">worked examples</a> can be read without it.</p></noscript>
-      </form>
-      <div id="failure" hidden></div>
-      <section class="examples" id="examples" aria-labelledby="examples-title">
-        <h2 id="examples-title">Or start from an example</h2>
+      <h1 tabindex="-1">Pick the picture that looks like your question. Type in your numbers.</h1>
+      <p class="quiet" id="engine-state">Getting ready…</p>
+      <noscript><p>Solving needs JavaScript. The <a href="problems/">worked examples</a> can be read without it.</p></noscript>
+      <section class="examples" id="examples" aria-label="Set-ups">
         $cards
+      </section>
+      <section aria-labelledby="short-title">
+        <h2 id="short-title">Or write it in the short form</h2>
+        <div class="short">
+          <form id="ask" class="panel">
+            <label for="question">Your problem</label>
+            <textarea id="question" rows="3" autocomplete="off" spellcheck="false" enterkeyhint="enter" placeholder="5 kg on slope 30°, μ = 0.2 — rope over pulley — 3 kg hanging"></textarea>
+            <div class="actions">
+              <button type="submit" class="button primary" id="solve" disabled>Solve it</button>
+              <button type="button" class="button" id="try-first" disabled>Let me try first</button>
+            </div>
+          </form>
+          <div class="panel" id="translate">
+            <h3>Have a question in words?</h3>
+            <p>An AI chat can translate it. Put your question in the box and copy it for the chat, with instructions to translate it and not to solve it. Then put the chat’s answer in the box.</p>
+            <p class="quiet">This page sends nothing: you paste it into the chat yourself. A chat can get it wrong, so compare the result with your question.</p>
+          </div>
+        </div>
+        <div id="failure" hidden></div>
       </section>
     </div>
     <div id="problem" hidden></div>
@@ -74,7 +83,7 @@ $preload
       <label><input type="radio" name="g" value="9.8"> 9.8 m/s²</label>
       <label><input type="radio" name="g" value="9.81"> 9.81 m/s²</label>
       <label><input type="radio" name="g" value="10"> 10 m/s²</label>
-      <p class="quiet">A value of g in the question itself is always used, and a link keeps its own.</p>
+      <p class="quiet">A problem or a link that gives its own g keeps it until you choose another one here.</p>
     </fieldset>
     <fieldset><legend>Significant figures in answers</legend>
       <label><input type="radio" name="figures" value="2"> 2</label>
@@ -98,9 +107,9 @@ $preload
 <dialog id="help" class="wide" aria-labelledby="help-title">
   <div class="titlebar"><h2 id="help-title">Help</h2><form method="dialog"><button class="button">Close</button></form></div>
   <div class="dialog-body">
-    <h3>What you can ask</h3>
-    <p>Paste the question as it is printed. If it is not understood, write it in the short exact way below. Choose an example to see it solved.</p>
-    <table class="values forms"><thead><tr><th scope="col">Kind of problem</th><th scope="col">Written exactly</th></tr></thead><tbody>
+    <h3>How to use it</h3>
+    <p>Pick the picture that looks like your question and type your numbers into the boxes. The problem in words below them should then say what your question says. If no picture fits, write the problem in the short form. Choose one here to see it solved.</p>
+    <table class="values forms"><thead><tr><th scope="col">Kind of problem</th><th scope="col">In the short form</th></tr></thead><tbody>
       <tr><td>One block on a floor or a slope</td><td><a href="#p=5%20kg%20on%20slope%2030%C2%B0%2C%20%CE%BC%20%3D%200.2">5 kg on slope 30°, μ = 0.2</a></td></tr>
       <tr><td>A pull at an angle</td><td><a href="#p=12%20kg%20on%20floor%2C%20%CE%BC%20%3D%200.15%2C%20F%20%3D%2060%20N%20right%20at%2035%C2%B0%20above">12 kg on floor, μ = 0.15, F = 60 N right at 35° above</a></td></tr>
       <tr><td>Something not known</td><td><a href="#p=25%20kg%20on%20floor%2C%20%CE%BC%20%3D%20%3F%2C%20F%20%3D%2090%20N%20right%2C%20constant%20speed%20right">25 kg on floor, μ = ?, F = 90 N right, constant speed right</a></td></tr>
@@ -115,7 +124,7 @@ $preload
       <tr><td>A spring</td><td><a href="#p=ceiling%20%E2%80%94%20spring%20k%20%3D%20200%20N%2Fm%20%E2%80%94%203%20kg%20hanging">ceiling — spring k = 200 N/m — 3 kg hanging</a></td></tr>
       <tr><td>Letters instead of numbers</td><td><a href="#p=m%E2%82%81%20hanging%20%E2%80%94%20rope%20over%20pulley%20%E2%80%94%20m%E2%82%82%20hanging">m₁ hanging — rope over pulley — m₂ hanging</a></td></tr>
     </tbody></table>
-    <h3>How to write it exactly</h3>
+    <h3>How to write the short form</h3>
     <ul>
       <li>List the things in the row from left to right, with <kbd>--</kbd> between them.</li>
       <li>Put a comma between what you say about one thing. Start each block with its mass.</li>
@@ -123,9 +132,9 @@ $preload
       <li>Write <kbd>?</kbd> for one value that is not known. <kbd>mu</kbd> works for μ and <kbd>deg</kbd> for °.</li>
     </ul>
     <h3>What it cannot do</h3>
-    <p>Ropes and pulleys have no mass, and pulleys turn without friction. Blocks slide but never tip or roll. There are no collisions, circular motion, or springs between two blocks. Wordy questions are sometimes misread, so compare “I read this as” with your question.</p>
+    <p>Ropes and pulleys have no mass, and pulleys turn without friction. Blocks slide but never tip or roll. There are no collisions, circular motion, or springs between two blocks. Questions in words are not read.</p>
     <h3>How answers are checked</h3>
-    <p>Before an answer is shown, the forces on every body are added up and compared with its m a. If they do not agree, you see a message and no answer. This checks the working, not whether the question was read correctly.</p>
+    <p>Before an answer is shown, the forces on every body are added up and compared with its m a. If they do not agree, you see a message and no answer. This checks the working, not whether the set-up is the one in your question.</p>
     <h3>Privacy</h3>
     <p>Everything runs in your browser. Nothing you type is sent anywhere. A link you copy contains the problem itself, so whoever opens it can read it.</p>
   </div>

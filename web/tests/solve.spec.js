@@ -1,51 +1,68 @@
-// Asking, reading, changing and sharing.
+// Picking a set-up, filling in its numbers, typing the short form, and sharing.
 const {test, expect, SLOPE, PULLEY, QUESTION, link, openProblem} = require("./helpers");
 
 const answers = (page) => page.locator(".result .answers");
 
-test("a pasted question is solved and what was read is shown", async ({page}) => {
+// Picks a card and types a number into every one of its boxes.
+async function fillIn(page, topic, card, numbers) {
   await page.goto("./");
-  await expect(page.locator("#question")).toBeFocused();
-  await page.fill("#question", QUESTION);
-  await page.click("#solve");
+  await page.getByRole("button", {name: topic, exact: true}).click();
+  await page.locator(".card:visible").filter({has: page.getByText(card, {exact: true})}).click();
+  await expect(page.locator(".question h1")).toHaveText("Put in your numbers");
+  await expect(page.locator(".field input")).toHaveCount(Object.keys(numbers).length);
+  for (const [label, value] of Object.entries(numbers)) {
+    const box = page.getByLabel(label, {exact: true});
+    await box.fill(value);
+    await box.press("Enter");
+    await expect(page.locator(".outcome")).not.toHaveClass(/stale/);
+    await expect(box).toHaveValue(value);
+  }
+}
+
+test("a set-up over a pulley, with every number filled in", async ({page}) => {
+  await fillIn(page, "Over a pulley", "Slope, pulley and friction", {
+    "A: mass": "4",
+    "A: slope": "30",
+    "A: friction μ": "0.25",
+    "B: mass": "5",
+  });
   await expect(answers(page)).toContainText("a = 2.32 m/s²");
   await expect(answers(page)).toContainText("T = 37.4 N");
-  await expect(page.locator(".question h1")).toHaveText("Your question");
-  await expect(page.locator(".question .words")).toHaveText(QUESTION);
-  // The app also says the problem in its own words, so that a wrong reading shows.
-  await expect(page.locator(".question .reading")).toContainText("I read this as: Block A of mass");
-  expect(await page.locator(".question .fact").count()).toBeGreaterThan(3);
+  // The problem in words goes along with the numbers.
+  await expect(page.locator(".question .words")).toContainText("Block A of mass 4 kg");
+  await expect(page.locator(".question .words")).toContainText("friction between A and the slope is 0.25");
   await expect(page.locator(".steps .step").first()).toBeVisible();
   await expect(page.locator(".checked")).toBeVisible();
-  // The address holds the problem and the question, and opens the same page.
+  // The address holds the problem, and opens the same page.
   const address = page.url();
   expect(address).toContain("#p=");
   await page.goto("about:blank");
   await page.goto(address);
   await expect(answers(page)).toContainText("a = 2.32 m/s²");
-  await expect(page.locator(".question .words")).toHaveText(QUESTION);
 });
 
-test("a question in parts gets a tab for each", async ({page}) => {
-  await page.goto("./");
-  await page.fill(
-    "#question",
-    "A 20 kg crate is at rest on a level warehouse floor. The coefficient of static friction " +
-      "between the crate and the floor is 0.45 and the coefficient of kinetic friction is 0.30. A " +
-      "worker pushes the crate horizontally with a force of 75 N. (a) What is the friction force on " +
-      "the crate? (b) The worker now increases the push to 100 N. What is the acceleration of the crate?"
-  );
-  await page.click("#solve");
-  await expect(answers(page)).toContainText("f = 75.0 N");
-  await page.getByRole("button", {name: "Part (b)"}).click();
-  await expect(answers(page)).toContainText("a = 2.06 m/s²");
-  await expect(page.getByRole("button", {name: "Part (b)"})).toHaveAttribute("aria-pressed", "true");
-  await page.reload();
-  await expect(answers(page)).toContainText("a = 2.06 m/s²");
-  await expect(page.getByRole("button", {name: "Part (a)"})).toBeVisible();
+test("a lift, with every number filled in", async ({page}) => {
+  await fillIn(page, "Lifts, lorries and walls", "Person in a lift", {mass: "60", acceleration: "2"});
+  await expect(answers(page)).toContainText("N = 708 N");
+  await expect(page.locator(".question .words")).toContainText("A person of mass 60 kg");
+  // There is no search for a value here, so none is offered.
+  await expect(page.locator(".fields button")).toHaveCount(0);
+  await expect(page.locator(".legend")).not.toContainText("to find");
 });
 
-test("a question asked before the solver is ready is answered when it is", async ({page}) => {
+test("stacked blocks, with every number filled in", async ({page}) => {
+  await fillIn(page, "Blocks in a row or stacked", "One block on another", {
+    "mass on top": "2",
+    "mass below": "4",
+    "static friction μs between": "0.6",
+    "sliding friction μk between": "0.5",
+    "force F": "6",
+  });
+  await expect(answers(page)).toContainText("a = 1.00 m/s²");
+  await expect(page.locator(".question .words")).toContainText("A 2 kg block lies on top of a 4 kg block");
+});
+
+test("a set-up picked before the solver is ready is solved when it is", async ({page}) => {
   let release;
   const held = new Promise((resolve) => (release = resolve));
   await page.route("**/engine.zip", async (route) => {
@@ -58,16 +75,20 @@ test("a question asked before the solver is ready is answered when it is", async
     /^Getting ready… [1-9]\.\d of \d\.\d MB, only on the first visit\.$/
   );
   await expect(page.locator(".card").first()).toBeVisible();
+  await page.getByRole("button", {name: "One block on a slope"}).click();
+  await page.locator(".card:visible").last().click();
+  await expect(page.locator("#engine-state")).toContainText("Your problem is next");
+  await expect(page.locator("#engine-state")).toBeInViewport();
+  // The last one asked for counts.
   await page.fill("#question", SLOPE);
-  await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(page.locator("#engine-state")).toContainText("Your question is next");
+  await page.locator("#question").press("ControlOrMeta+Enter");
   release();
   await expect(answers(page)).toContainText("a = 3.20 m/s²");
 });
 
 test("something unreadable gives a message, never an old solution", async ({page}) => {
   await openProblem(page, SLOPE);
-  await page.click("text=Change the question");
+  await page.click("text=Another set-up");
   await page.fill("#question", "A sheep of 5 lbs <img src=x onerror=alert(1)> thinks about cheese.");
   await page.click("#solve");
   await expect(page.locator(".failure .error")).toBeVisible();
@@ -77,17 +98,42 @@ test("something unreadable gives a message, never an old solution", async ({page
   await expect(answers(page)).toContainText("a = 3.20 m/s²");
 });
 
-test("a question that cannot be read can be translated by a chat", async ({page, context}) => {
+test("a question in words is met kindly, with both ways on", async ({page, context}) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await openProblem(page, SLOPE);
-  await page.click("text=Change the question");
-  await page.fill("#question", "Seven sheep of 40 kg pull a cart up a hill in the rain.");
-  await page.click("#solve");
-  await page.click("text=Copy for an AI chat");
-  await expect(page.locator("#failure")).toContainText("Copied");
-  const request = await page.evaluate(() => navigator.clipboard.readText());
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.goto("./");
+  await page.fill("#question", QUESTION);
+  for (const button of ["#solve", "#try-first"]) {
+    await page.click(button);
+    await expect(page.locator(".failure h3")).toHaveText("That is a question in words");
+    await expect(page.locator(".failure .error")).toHaveCount(0);
+    await expect(page.locator("#question")).toHaveValue(QUESTION);
+  }
+  await page.locator(".failure").getByText("Copy for an AI chat").click();
+  await expect(page.locator(".failure")).toContainText("Copied. Paste it into the chat.");
+  const request = await clipboard();
   expect(request).toContain("Do NOT solve it");
-  expect(request).toContain("Seven sheep");
+  expect(request.endsWith(`Question: ${QUESTION}`)).toBe(true);
+  await page.locator(".failure").getByText("Pick a set-up").click();
+  await expect(page.locator("h1:visible")).toBeInViewport();
+  await expect(page.locator("h1:visible")).toBeFocused();
+
+  // The same button beside the box, and the answer of the chat in the box.
+  await page.fill("#question", "What is the tension?");
+  await expect(page.locator("#failure")).toBeHidden();
+  await page.locator("#translate button").click();
+  await expect.poll(clipboard).toContain("Question: What is the tension?");
+  await page.fill("#question", "4 kg on slope 30°, μ = 0.25 — rope over pulley — 5 kg hanging; find T");
+  await page.click("#solve");
+  await expect(answers(page)).toContainText("T = 37.4 N");
+});
+
+test("a slip in the short form is named, and the ways on are offered too", async ({page}) => {
+  await page.goto("./");
+  await page.fill("#question", "5 kg on slop 30");
+  await page.click("#solve");
+  await expect(page.locator(".failure .error")).toContainText("slop");
+  await expect(page.locator(".failure").getByText("Copy for an AI chat")).toBeVisible();
 });
 
 test("changing a number solves again, and back undoes it", async ({page}) => {
@@ -125,24 +171,26 @@ test("the exact text can be edited, and a mistake there is explained in place", 
   await expect(answers(page)).toContainText("a = 4.80 m/s²");
 });
 
-test("what was assumed is in plain sight, and the reading can be corrected", async ({page}) => {
+test("what was assumed about typed text is in plain sight, also after a reload", async ({page}) => {
   await page.goto("./");
-  await page.fill("#question", "A 5 kg block is released from rest on a slope at 30°. Find the acceleration of the block.");
+  await page.fill("#question", "5 kg on slope 30 — rope over pulley — 3 kg hanging, μ = 0.2");
   await page.click("#solve");
   const notes = page.locator(".question .notes");
-  await expect(notes).toBeVisible();
-  await expect(notes).toContainText("friction");
-  expect(await notes.evaluate((node) => node.closest("details") === null)).toBe(true);
-  expect(await notes.evaluate((node) => node.previousElementSibling.className)).toBe("reading");
-  await expect(page.locator(".facts")).toBeHidden();
-  await page.click("text=What I understood");
-  await expect(page.locator(".facts")).toBeVisible();
-  await expect(page.locator("#sheet .sheet-note").first()).toContainText("friction");
-  await expect(page.locator(".question-tools")).toContainText("Not what you meant?");
-  await page.click("text=Edit it as text");
-  await expect(page.locator("#exact")).toHaveValue(/5 kg on slope 30°/);
-  await page.click("text=Change the question");
-  await expect(page.locator("#question")).toHaveValue(/^A 5 kg block/);
+  await expect(notes).toContainText("was put on A");
+  await expect(page.locator("#sheet .sheet-note")).toContainText("was put on A");
+  await page.reload();
+  await expect(notes).toContainText("was put on A");
+  await page.click("text=Let me try it myself");
+  await expect(page.locator(".trying")).toBeVisible();
+  await expect(notes).toContainText("was put on A");
+  // It was about the text that was typed.
+  await page.getByLabel("B: mass", {exact: true}).fill("4");
+  await page.keyboard.press("Enter");
+  await expect(notes).toHaveCount(0);
+  await page.click("text=Edit as text");
+  await page.fill("#exact", "5 kg on slope 30 — rope over pulley — 3 kg hanging, μ = 0.3");
+  await page.press("#exact", "Enter");
+  await expect(notes).toContainText("μ = 0.3, was put on A");
 });
 
 test("the question marks beside the numbers are explained", async ({page}) => {
@@ -156,19 +204,60 @@ test("the question marks beside the numbers are explained", async ({page}) => {
   await expect(page.locator(".legend")).not.toContainText("to find");
 });
 
-test("examples are shown by topic, and the topic is remembered", async ({page}) => {
+test("set-ups are shown by topic, and the topic is remembered", async ({page}) => {
   await page.goto("./");
   const cards = page.locator(".card:visible");
-  await expect(cards.first()).toContainText("Block on a slope");
+  const tab = (name) => page.getByRole("button", {name, exact: true});
+  await expect(cards.first()).toContainText("Pulled along a rough floor");
   const few = await cards.count();
-  await page.getByRole("button", {name: "Ropes and pulleys"}).click();
+  await tab("Over a pulley").click();
   await expect(cards.first()).toContainText("pulley");
   await page.reload();
-  await expect(page.getByRole("button", {name: "Ropes and pulleys"})).toHaveAttribute("aria-pressed", "true");
+  await expect(tab("Over a pulley")).toHaveAttribute("aria-pressed", "true");
   await expect(cards.first()).toContainText("pulley");
-  await page.getByRole("button", {name: "All", exact: true}).click();
+  await expect(page.locator(".topic h2:visible")).toHaveCount(0);
+  await tab("All").click();
   expect(await cards.count()).toBeGreaterThan(3 * few);
-  await expect(page.locator(".topic h3:visible")).toHaveCount(5);
+  await expect(page.locator(".topic h2:visible")).toHaveCount(7);
+});
+
+test("searching looks in every topic, and a tab ends it", async ({page}) => {
+  await page.goto("./");
+  const cards = page.locator(".card:visible");
+  const search = page.getByLabel("Search");
+  const pressed = page.locator(".examples .tab[aria-pressed=true]");
+  // By title, by description and by topic; whole words or not, in any order.
+  for (const [words, card] of [
+    ["Atwood", "Two hanging blocks"],
+    ["scales", "Person in a lift"],
+    ["springs friction", "Spring and friction"],
+    ["trail", "Car and trailer"],
+  ]) {
+    await search.fill(words);
+    await expect(cards.filter({hasText: card})).toHaveCount(1);
+    await expect(page.locator(".found-line")).toHaveText(`${await cards.count()} of 51 set-ups`);
+    await expect(pressed).toHaveCount(0);
+  }
+  await search.fill("zebra");
+  await expect(cards).toHaveCount(0);
+  await expect(page.locator(".found-line")).toContainText("No set-up matches");
+  await search.fill("");
+  await expect(cards).toHaveCount(9);
+  await expect(pressed).toHaveText("One block on a floor");
+  await search.fill("lift");
+  await page.getByRole("button", {name: "Springs", exact: true}).click();
+  await expect(search).toHaveValue("");
+  await expect(cards).toHaveCount(5);
+});
+
+test("another set-up goes back to the pictures, and Back returns to the problem", async ({page}) => {
+  await openProblem(page, PULLEY);
+  await page.click("text=Another set-up");
+  await expect(page.locator(".card:visible").first()).toBeInViewport();
+  await expect(page.locator("#problem")).toBeHidden();
+  expect(page.url()).not.toContain("#");
+  await page.goBack();
+  await expect(answers(page)).toContainText("T = 29.4 N");
 });
 
 test("the newer kinds of answers are shown", async ({page}) => {
@@ -254,7 +343,8 @@ test("settings change the answers and are remembered", async ({page}) => {
   await expect(answers(page)).toContainText("a = 3.268 m/s²");
   await expect(page.locator("#problem .values")).toContainText("R = 43.30 N");
   await page.goto("./");
-  await page.locator(".card").first().click();
+  await page.getByRole("button", {name: "One block on a slope"}).click();
+  await page.locator(".card:visible").first().click();
   await expect(answers(page)).toContainText("a = 3.268 m/s²");
   await expect(page.locator("#problem .values")).toContainText("R = 43.30 N");
 });
@@ -288,7 +378,7 @@ test("a solver that stops is started again once and the question is still answer
   await expect(answers(page)).toContainText("a = 3.20 m/s²");
 });
 
-test("a solver that cannot start says so, and can be tried again with the same question", async ({page}) => {
+test("a solver that cannot start says so, and can be tried again with the same problem", async ({page}) => {
   let broken = true;
   await page.route("**/engine.zip", async (route) => {
     if (broken) await route.fulfill({status: 200, body: "not a zip"});
@@ -296,25 +386,24 @@ test("a solver that cannot start says so, and can be tried again with the same q
   });
   page.removeAllListeners("console");
   await page.goto("./");
-  await page.fill("#question", QUESTION);
+  await page.fill("#question", SLOPE);
   await page.click("#solve");
   await expect(page.locator("#engine-state")).toContainText("could not start");
-  await expect(page.locator(".failure h2")).toHaveText("The solver is not working");
+  await expect(page.locator(".failure h3")).toHaveText("The solver is not working");
   await expect(page.locator(".failure .error")).toContainText("could not be loaded");
-  // Nothing about how to write the question.
+  // Nothing about how to write the problem.
   await expect(page.locator("#failure")).not.toContainText("AI chat");
-  await expect(page.locator("#failure")).not.toContainText("read");
-  await expect(page.locator("#question")).toHaveValue(QUESTION);
+  await expect(page.locator("#question")).toHaveValue(SLOPE);
   await page.getByRole("button", {name: "Try again"}).click();
-  await expect(page.locator(".failure h2")).toBeVisible();
+  await expect(page.locator(".failure h3")).toBeVisible();
   broken = false;
   await page.getByRole("button", {name: "Try again"}).click();
-  await expect(answers(page)).toContainText("a = 2.32 m/s²");
+  await expect(answers(page)).toContainText("a = 3.20 m/s²");
   // A link that arrives while the solver is broken can be tried again too.
   broken = true;
   await page.goto("about:blank");
   await page.goto(`./${link(SLOPE)}`);
-  await expect(page.locator(".failure h2")).toHaveText("The solver is not working");
+  await expect(page.locator(".failure h3")).toHaveText("The solver is not working");
   broken = false;
   await page.getByRole("button", {name: "Try again"}).click();
   await expect(answers(page)).toContainText("a = 3.20 m/s²");
@@ -413,44 +502,7 @@ test("typing the old value again brings the solution back", async ({page}) => {
   await expect(page.locator(".problem-message")).toBeEmpty();
 });
 
-const PARTS =
-  "A 4 kg block on a rough slope inclined at 30° is connected by a light rope over a smooth pulley to " +
-  "a 5 kg block that hangs freely. The coefficient of friction is 0.25. (a) Find the acceleration of " +
-  "the blocks. (b) The 5 kg block is replaced by a 3 kg block. Find the tension in the rope.";
-
-test("the question is kept after a number was changed", async ({page}) => {
-  await page.goto("./");
-  await page.fill("#question", PARTS);
-  await page.click("#solve");
-  await expect(page.getByRole("button", {name: "Part (b)"})).toBeVisible();
-  const mass = page.getByLabel("A: mass", {exact: true});
-  for (const value of ["6", "7"]) {
-    await mass.fill(value);
-    await mass.press("Enter");
-    await expect.poll(() => decodeURIComponent(page.url())).toContain(`${value} kg on slope`);
-  }
-  await expect(page.locator(".way-back")).toBeVisible();
-  await page.reload();
-  await page.click("text=Back to your question");
-  await expect(page.locator(".question .words")).toHaveText(PARTS);
-  await page.getByRole("button", {name: "Part (b)"}).click();
-  await expect(answers(page)).toContainText("T = ");
-  // Put back by hand, the number brings the question back.
-  await mass.fill("6");
-  await mass.press("Enter");
-  await expect(page.locator(".way-back")).toBeVisible();
-  await mass.fill("4");
-  await mass.press("Enter");
-  await expect(page.locator(".question .words")).toHaveText(PARTS);
-  await expect(page.getByRole("button", {name: "Part (b)"})).toHaveAttribute("aria-pressed", "true");
-  await mass.fill("6");
-  await mass.press("Enter");
-  await expect(page.locator(".way-back")).toBeVisible();
-  await page.click("text=Change the question");
-  await expect(page.locator("#question")).toHaveValue(PARTS);
-});
-
-test("the draft of a question is still there after a reload and after the examples", async ({page}) => {
+test("what was typed is still there after a reload and after the examples", async ({page}) => {
   await page.goto("./");
   await page.fill("#question", "Seven sheep of 40 kg pull a cart.");
   await page.reload();
@@ -471,34 +523,17 @@ const chooseG = async (page, g) => {
   await page.getByLabel(`${g} m/s²`, {exact: true}).check();
   await page.click("#settings .primary");
 };
-const TWO =
-  "A box rests on a slope at 20°. The mass is 5 kg. (a) Find the friction if μ = 0.5. " +
-  "(b) The slope is now 40°. Find the acceleration.";
 
-test("a link keeps its g, its notes and its parts, whatever is chosen in Settings", async ({page}) => {
+test("a link keeps its g, whatever is chosen in Settings", async ({page}) => {
   await page.goto("./");
-  await page.fill("#question", TWO);
-  await page.click("#solve");
-  await expect(answers(page)).toContainText("f = 16.8 N");
-  await expect(page.locator(".other-g")).toHaveCount(0);
-  const address = page.url();
-  const notes = await page.locator(".question .notes").textContent();
-  const facts = await page.locator(".question .fact").count();
-  await page.click("#new");
   await chooseG(page, "10");
-  await page.goto("about:blank");
-  await page.goto(address);
-  await expect(answers(page)).toContainText("f = 16.8 N");
-  await expect(page.locator(".question .notes")).toHaveText(notes);
-  await expect(page.locator(".question .fact")).toHaveCount(facts);
+  await openProblem(page, SLOPE);
+  await expect(answers(page)).toContainText("a = 3.20 m/s²");
   await expect(page.locator(".other-g")).toHaveText("This problem uses g = 9.8 m/s². In Settings you chose 10 m/s².");
-  await page.getByRole("button", {name: "Part (b)"}).click();
-  await expect(answers(page)).toContainText("a = 6.30 m/s²");
-  // Chosen on this page, the g is used here, and the parts stay.
+  // Chosen on this page, the g is used here.
   await chooseG(page, "9.81");
-  await expect(answers(page)).toContainText("a = 6.31 m/s²");
+  await expect(answers(page)).toContainText("a = 3.21 m/s²");
   await expect(page.locator(".other-g")).toHaveCount(0);
-  await expect(page.getByRole("button", {name: "Part (b)"})).toHaveAttribute("aria-pressed", "true");
 });
 
 test("examples in Help use the chosen g", async ({page}) => {
@@ -511,41 +546,30 @@ test("examples in Help use the chosen g", async ({page}) => {
   await expect(page.locator(".other-g")).toHaveCount(0);
 });
 
-test("a g in the question wins over Settings", async ({page}) => {
+test("a typed g wins over Settings", async ({page}) => {
   await page.goto("./");
-  await page.fill("#question", "A 5 kg block slides down a smooth slope at 30°. Use g = 10 m/s². Find the acceleration.");
+  await chooseG(page, "9.81");
+  await page.fill("#question", "5 kg on slope 30°; g = 10");
   await page.click("#solve");
   await expect(answers(page)).toContainText("a = 5.00 m/s²");
-  await expect(page.locator(".other-g")).toContainText("uses g = 10 m/s²");
-  await chooseG(page, "9.81");
-  await expect(page.locator(".other-g")).toContainText("you chose 9.81 m/s²");
-  await expect(answers(page)).toContainText("a = 5.00 m/s²");
+  await expect(page.locator(".other-g")).toContainText("uses g = 10 m/s². In Settings you chose 9.81 m/s²");
 });
 
-test("a link whose question is now read differently says so", async ({page}) => {
-  const other = "2 kg hanging — rope over pulley — 9 kg hanging";
-  const question = "A 5 kg block rests on a slope at 30°. The coefficient of friction is 0.2. Find the acceleration.";
-  await openProblem(page, other, `&q=${encodeURIComponent(question)}`);
-  await expect(answers(page)).toContainText("a = 6.24 m/s²");
-  await expect(page.locator(".question h1")).toHaveText("The problem");
-  await expect(page.locator(".question .words")).toContainText("9 kg");
-  await expect(page.locator(".question .notes")).toContainText("now read as a different problem");
-  await expect(page.locator(".question .notes q")).toHaveText(question);
-  await expect(page.locator("#sheet .words")).toContainText("9 kg");
-  await page.click("text=Solve the question as it is read now");
-  await expect(answers(page)).toContainText("a = 3.20 m/s²");
-  await expect(page.locator(".question .words")).toHaveText(question);
-  await expect(page.locator(".question .notes")).toHaveCount(0);
-
+test("an old link with a question in words opens its problem", async ({page}) => {
+  for (const question of [QUESTION, "Seven sheep pull a cart."]) {
+    await page.goto("about:blank");
+    await openProblem(page, PULLEY, `&q=${encodeURIComponent(question)}`);
+    await expect(answers(page)).toContainText("T = 29.4 N");
+    await expect(page.locator(".question")).not.toContainText(question);
+    await expect(page.locator(".question .notes")).toHaveCount(0);
+  }
   await page.goto("about:blank");
-  await openProblem(page, other, `&q=${encodeURIComponent("Seven sheep pull a cart.")}`);
-  await expect(page.locator(".question .notes")).toContainText("I cannot read");
-  await expect(page.getByText("Solve the question as it is read now")).toHaveCount(0);
-  await page.getByLabel("A: mass", {exact: true}).fill("3");
-  await page.keyboard.press("Enter");
-  await expect(page.locator(".question .notes, .way-back")).toHaveCount(0);
-  await page.click("text=Change the question");
-  await expect(page.locator("#question")).toHaveValue("Seven sheep pull a cart.");
+  await page.goto(`./${link(SLOPE, `&q=${encodeURIComponent(QUESTION)}&try=1`)}`);
+  await expect(page.locator(".trying")).toBeVisible();
+  // What is made from it has no question any more.
+  await page.click("text=Show the whole solution");
+  await expect(answers(page)).toContainText("a = 3.20 m/s²");
+  expect(page.url().endsWith(link(SLOPE))).toBe(true);
 });
 
 test("another one like this is only offered where there can be one", async ({page}) => {
@@ -560,14 +584,4 @@ test("another one like this is only offered where there can be one", async ({pag
   await openProblem(page, "box on lorry, μ = 0.35");
   await another.click();
   await expect(page.locator(".trying")).toBeVisible();
-});
-
-test("notes about the first part are not shown beside another part", async ({page}) => {
-  await page.goto("./");
-  const shown = await page.evaluate(async () => {
-    const {notesOf} = await import("./js/question.js");
-    const reading = {text: "a", others: [{text: "b"}], notes: ["own", "both"], own_notes: ["own"]};
-    return ["a", "b"].map((text) => notesOf({reading, text}));
-  });
-  expect(shown).toEqual([["own", "both"], ["both"]]);
 });

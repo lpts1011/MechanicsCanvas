@@ -2,19 +2,16 @@
 // worksheet with empty diagrams while someone is still trying.
 import {h, svgFrom} from "./dom.js";
 import {line} from "./markup.js";
-import {notesOf} from "./question.js";
 import {answerItem, stepLines} from "./solution.js";
 
-export function fillSheet(state) {
-  const {solution, question, tryFirst, blankPicture} = state;
+export function fillSheet({solution, notes, tryFirst, blankPicture}) {
   const place = document.getElementById("sheet");
-  const words = question || solution.words;
   const drawing = (text) => h("figure", {}, svgFrom(text));
   const asked = solution.answers.filter((answer) => answer.asked);
   place.replaceChildren(
     h("h1", {}, "Question"),
-    line("p", words, {class: "words"}),
-    ...notesOf(state).map((note) => line("p", note, {class: "sheet-note"})),
+    line("p", solution.words, {class: "words"}),
+    ...notes.map((note) => line("p", note, {class: "sheet-note"})),
     h(
       "div",
       {class: "sheet-drawings"},

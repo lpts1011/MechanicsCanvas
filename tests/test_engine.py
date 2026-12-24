@@ -30,10 +30,10 @@ from mechanicscanvas.formatting import STYLE, final, fraction, number, plain
 from mechanicscanvas.solver.chain import ROPE, TOUCH, Chain
 from mechanicscanvas.solver.chain import solve as solve_chain
 from mechanicscanvas.solver.forces import analyse, symbol
+from mechanicscanvas.study.boxes import boxes
 from mechanicscanvas.study.describe import describe
 from mechanicscanvas.study.goal import Wanted, find_value, slots, with_value
-from mechanicscanvas.study.notation import parse, write
-from mechanicscanvas.study.part_names import part_names
+from mechanicscanvas.study.notation import WordsError, parse, write
 from mechanicscanvas.study.settle import settle
 from mechanicscanvas.study.solution import Solution
 from mechanicscanvas.study.worked import solve
@@ -541,26 +541,6 @@ def test_directions_say_which_side(text: str, headline: str, direction: float) -
     assert solution.headline == headline
 
 
-@pytest.mark.parametrize(
-    ("first", "others", "names"),
-    [
-        ("a", ["b", "c"], ["Part (a)", "Part (b)", "Part (c)"]),
-        ("", ["b"], ["Part (a)", "Part (b)"]),
-        ("", ["ii"], ["Part (i)", "Part (ii)"]),
-        ("", ["after landing"], ["First part", "After landing"]),
-        ("b", ["c"], ["Part (b)", "Part (c)"]),
-        (
-            "1",
-            ["2", "resultant", "resultant"],
-            ["Part (1)", "Part (2)", "Resultant", "Resultant, 2"],
-        ),
-        ("a", ["a2"], ["Part (a)", "Part (a2)"]),
-    ],
-)
-def test_names_of_parts(first: str, others: list[str], names: list[str]) -> None:
-    assert part_names(first, others) == names
-
-
 # ----- What an independent reviewer found before 1.0 ------------------------------------------
 
 
@@ -760,16 +740,9 @@ def test_far_too_many_blocks_are_refused() -> None:
         parse(" — rope — ".join(["1 kg on floor"] * 40))
 
 
-def test_the_chosen_g_reaches_every_part_but_not_past_the_question() -> None:
-    parts = (
-        "A 5 kg box slides on a slope of 30°, μ = 0.2. (a) Find the acceleration. "
-        "(b) The slope is now 40°. Find the acceleration."
-    )
-    found = api.read(parts, 10)
-    assert "g = 10" in found["text"] and "g = 10" in found["others"][0]["text"]
-    assert [found["name"], found["others"][0]["name"]] == ["Part (a)", "Part (b)"]
-    told = "A 5 kg box slides on a slope of 30°, μ = 0.2. Take g to be 9.8 m/s². Find the acceleration."
-    assert "g =" not in api.read(told, 10)["text"]
+def test_the_chosen_g_is_used_unless_the_text_gives_its_own() -> None:
+    assert api.read("5 kg on slope 30°", 10)["text"] == "5 kg on slope 30°; g = 10"
+    assert "g =" not in api.read("5 kg on slope 30°; g = 9.8", 10)["text"]
 
 
 @pytest.mark.parametrize("seed", range(40))
@@ -828,3 +801,76 @@ def test_a_picture_of_one_value_among_many_says_so() -> None:
     # While someone tries it, the picture gives nothing away.
     assert "for example" not in api.frame(text, 0, True, (), True)
     assert "for example" not in api.frame("5 kg on slope 30°, μ = 0.2", 0, True, (), False)
+
+
+# ----- Filling in a set-up ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("example", EXAMPLES, ids=lambda example: example.title)
+def test_every_set_up_can_be_filled_in(example) -> None:
+    """Each number has a box, and another number in any box gives a problem that is solved."""
+    assert write(parse(example.text)) == example.text
+    fields = api.solution(example.text)["fields"]
+    assert fields
+    names = [(f["block"], f["label"]) for f in fields]
+    assert len(set(names)) == len(names)
+    for field in fields:
+        if not re.fullmatch(r"\d+(?:\.\d+)?", field["value"]):
+            continue
+        typed = f"{float(field['value']) * 1.1 or 0.1:.4g}"
+        if field["label"] == "end speed" and field["value"] == "0":
+            continue
+        changed = api.change(example.text, field["slot"], typed)
+        assert changed["ok"], (field, changed)
+        assert changed["text"] != example.text
+        after = api.solution(changed["text"])
+        assert after["ok"], (field, after)
+        again = next(f for f in after["fields"] if f["slot"] == field["slot"])
+        assert float(again["value"]) == pytest.approx(float(typed))
+
+
+@pytest.mark.parametrize("text", NOTATIONS.values())
+def test_the_boxes_name_every_number(text: str) -> None:
+    written = write(parse(text))
+    for box in boxes(written):
+        assert written[box.start : box.end] == box.value
+        assert box.label != "value" or re.search(r"\d[mM]", written)
+
+
+def test_a_box_takes_units_and_refuses_nonsense() -> None:
+    stack = "3 kg on top of 5 kg, μ = 0.4 between, F = 30 N on top"
+    assert api.change(stack, ["box", 0, 0], "500 g")["text"].startswith("0.5 kg on top")
+    assert api.change(stack, ["box", 3, 0], "0.04 kN")["text"].endswith("F = 40 N on top")
+    assert "negative" in api.change(stack, ["box", 3, 0], "-3")["error"]
+    assert "not a number" in api.change(stack, ["box", 3, 0], "lots")["error"]
+    spring = "ceiling — spring k = 200 N/m, stretched 8 cm — 3 kg hanging"
+    stretch = next(f for f in api.fields(spring)["fields"] if f["label"] == "stretch")
+    assert (stretch["value"], stretch["unit"]) == ("8", "cm")
+    assert "stretched 9 cm" in api.change(spring, stretch["slot"], "9")["text"]
+    assert "stretched 20 cm" in api.change(spring, stretch["slot"], "0.2 m")["text"]
+    below = "10 kg on floor, F = 60 N right at 30° below"
+    tilt = next(f for f in api.fields(below)["fields"] if "angle" in f["label"])
+    assert (tilt["label"], tilt["value"]) == ("angle of the force, below", "30")
+    assert api.change(below, tilt["slot"], "40")["text"].endswith("at 40° below")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "A 5 kg block rests on a slope at 30°. Find the friction.",
+        "What is the tension in the rope?",
+        "A 70 kg man stands in a lift accelerating upwards at 2 m/s². Find the normal force.",
+        "A 5 kg block slides down a slope at 30 degrees. Find a.",
+        "A 10 kg box on a rough floor, μ = 0.3. Find the friction.",
+        "Two boxes of 3 kg and 5 kg hang over a pulley. Calculate the acceleration.",
+    ],
+)
+def test_questions_in_words_are_sent_to_the_set_ups(text: str) -> None:
+    with pytest.raises(WordsError, match="Start from the example"):
+        parse(text)
+    assert api.read(text)["words"] is True
+
+
+def test_a_slip_in_the_short_form_is_named() -> None:
+    found = api.read("5 kg on slop 30")
+    assert not found["ok"] and not found["words"] and "slop" in found["error"]

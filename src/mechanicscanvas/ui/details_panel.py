@@ -196,10 +196,12 @@ class DetailsPanel(QScrollArea):
         self._layout.addWidget(card)
 
     def _special_page(self, trouble: str) -> None:
-        """Lifts, stacks, knots and the like have no boxes to fill in."""
+        """Lifts, stacks, knots and the like have only the boxes at the top."""
         self._layout.addWidget(_title("Whole problem"))
         self._status_card(trouble)
-        self._layout.addWidget(_wrapped("Change this problem in its text.", "reading"))
+        self._layout.addWidget(
+            _wrapped("Change its numbers in the boxes at the top, or change the text.", "reading")
+        )
         edit_text = QPushButton("Change the text")
         edit_text.clicked.connect(self.text_requested.emit)
         self._layout.addWidget(edit_text)

@@ -63,6 +63,7 @@ _LETTER = rf"\d*(?:[{_GREEK}]|μ[sk]?|[A-Za-z])[₀-₉]*(?:/\d+)?"
 _MASS_LETTER = r"\d*[mM][₀-₉]*(?:/\d+)?"
 _VALUE = rf"(\?|{_NUMBER}|{_LETTER})"
 _NAME = r"[A-Za-z][A-Za-z0-9₀-₉]{0,3}"
+_FRICTION = rf"μ\s*([sk])?\s*(?:=|of|is)?\s*{_VALUE}"
 _MASS = {"kg": 1.0, "g": 1e-3, "t": 1e3, "tonnes": 1e3, "tonne": 1e3}
 _FORCE = {"N": 1.0, "kN": 1e3, "MN": 1e6, "mN": 1e-3, "n": 1.0, "kn": 1e3}
 _LENGTH = {"m": 1.0, "cm": 1e-2, "mm": 1e-3, "km": 1e3}
@@ -226,6 +227,31 @@ def _value(text: str, unit: str, units: dict[str, float], usual: str, what: str)
 # ----- Reading: the whole text -------------------------------------------------------------
 
 
+class WordsError(ProblemError):
+    """The text is a question in words, which this app does not read."""
+
+
+def in_words(text: str) -> bool:
+    """Whether this looks like sentences rather than the short form."""
+    prose = re.findall(
+        r"\b(?:the|is|are|by|that|which|its|it|what|how|calculate|determine|find the|has|have|"
+        r"rests|placed|pulled|pushed|connected|acts|an|and|to|a(?!\s*[=:])|stands|slides|hangs from|moves|"
+        r"moving|over a|accelerat(?:es|ing)|with)\b",
+        text,
+        re.I,
+    )
+    # The end of a sentence, or a request at the start of one.
+    sentences = re.search(
+        r"[a-z°²\d][.?] +[A-Z]|\?\s*$|(?:^|[.] )(?:find|calculate|what|how)\b", text
+    )
+    return (
+        len(prose) >= 2
+        or bool(prose and sentences)
+        or len(text.split()) > 5
+        and not re.search(r"\d|[?=]|—|--", text)
+    )
+
+
 def parse(text: str) -> Case:
     """Read a problem of any kind, or raise ProblemError with what to change."""
     return parse_with_notes(text)[0]
@@ -241,24 +267,43 @@ def parse_problem(text: str) -> Problem:
 
 def parse_with_notes(text: str) -> tuple[Case, tuple[str, ...]]:
     """Also return what had to be assumed or converted, for the reader to confirm."""
+    try:
+        return _parsed(text)
+    except ProblemError as error:
+        if in_words(text):
+            raise WordsError(
+                "Questions in words are not read. Start from the example that looks most like yours "
+                "and change its numbers."
+            ) from error
+        raise
+
+
+def _parsed(text: str) -> tuple[Case, tuple[str, ...]]:
     cleaned = clean(text)
     if not cleaned:
         raise ProblemError(f"Type a problem, such as: {EXAMPLE}")
     reading = _Reading()
     parts: list[list[str]] = []
+    #: Friction after a semicolon: about the whole problem, not about the last block.
+    loose: list[str] = []
     for piece in re.split(r"\s*(?:—|–|--+|→|->|\s-\s)\s*", cleaned):
         clauses = []
-        for clause in re.split(r"[,;]", piece):
+        loose = []
+        for mark, clause in re.findall(r"([,;]|^)([^,;]*)", piece):
             clause = clause.strip().rstrip(".")
             if clause and not _setting(clause, reading):
                 clauses.append(clause)
+                # "; μs = 0.3, μk = 0.2" is one remark.
+                follows = bool(loose) and clauses[-2:-1] == loose[-1:]
+                if (mark == ";" or follows) and re.fullmatch(_FRICTION, clause):
+                    loose.append(clause)
         parts.append(clauses)
     while parts and not parts[-1]:
         parts.pop()
     if not parts:
         raise ProblemError(f"Type a problem, such as: {EXAMPLE}")
     special = _special(parts, reading)
-    case = special if special is not None else _row(parts, reading)
+    case = special if special is not None else _row(_sorted_out(parts, loose, reading), reading)
     return case, tuple(reading.notes)
 
 
@@ -348,6 +393,111 @@ def _g(reading: _Reading) -> float:
 
 
 # ----- Reading: blocks in a row -------------------------------------------------------------
+
+
+def _is_link(clause: str) -> bool:
+    try:
+        return _link([clause], _Reading()) is not None
+    except ProblemError:
+        return re.match(r"spring\b", clause, re.I) is not None
+
+
+def _begins_block(clause: str) -> bool:
+    return (
+        re.match(
+            rf"(?:{_NAME}\s*[:=]\s*)?{_ARTICLE}(?:\?|{_NUMBER})\s*(?:kg|g|t|tonnes?)\b|"
+            rf"(?:{_NAME}\s*[:=]\s*)?{_MASS_LETTER}\s+\S",
+            clause,
+        )
+        is not None
+    )
+
+
+def _with_dashes(clauses: list[str]) -> list[list[str]]:
+    """``5 kg on slope 30°, rope over pulley, 3 kg hanging``: commas where dashes belong."""
+    if not any(_is_link(clause) for clause in clauses[1:]):
+        return [clauses]
+    found: list[list[str]] = []
+    after_link = False
+    for clause in clauses:
+        link = _is_link(clause)
+        begins = _begins_block(clause) or re.fullmatch(r"wall|ceiling", clause) is not None
+        if not found or link or after_link and begins:
+            found.append([])
+            after_link = link
+        found[-1].append(clause)
+    return found
+
+
+def _place_of(clauses: list[str]) -> tuple[Place, bool] | None:
+    """Where the block of this part is, and whether friction may still be put on it."""
+    for clause in clauses:
+        # After the mass, if the clause starts with one: "5 kg on floor", "2m on slope θ".
+        behind = re.sub(rf"^(?:.*?\b(?:kg|g|t|tonnes?)\b|{_MASS_LETTER}(?=\s))\s*", "", clause)
+        for words in (clause, re.sub(rf"^{_THINGS}\s*", "", behind)):
+            try:
+                place = _place(words)
+            except ProblemError:
+                return None
+            if place is not None:
+                has = any(re.fullmatch(_FRICTION, other) for other in clauses)
+                smooth = place[2] in ("smooth", "frictionless")
+                return place[0], place[0] is not Place.HANGING and not has and not smooth
+    return None
+
+
+def _sorted_out(parts: list[list[str]], loose: list[str], reading: _Reading) -> list[list[str]]:
+    """Put friction on the block that can have it, wherever in the row it was typed.
+
+    Friction after a semicolon is meant for every block on a surface. Friction after something
+    that hangs can only be meant for another block; if several could have it, the reader has to
+    say which.
+    """
+    if len(parts) == 1:
+        parts = _with_dashes(parts[0])
+    blocks = [n for n, part in enumerate(parts) if part and _begins_block(part[0])]
+    if len(blocks) < 2:
+        return parts
+    before = parts
+    letters = dict(zip(blocks, names(), strict=False))
+    parts = [list(part) for part in parts]
+    if loose and blocks[-1] == len(parts) - 1:
+        parts[-1] = [clause for clause in parts[-1] if clause not in loose]
+        takers = [n for n in blocks if (place := _place_of(parts[n])) and place[1]]
+        if not takers:
+            return before
+        _give(parts, loose, takers, letters, reading)
+    for n in blocks:
+        place = _place_of(parts[n])
+        rubs = [clause for clause in parts[n] if re.fullmatch(_FRICTION, clause)]
+        if not rubs or place is None or place[0] is not Place.HANGING:
+            continue
+        takers = [m for m in blocks if (other := _place_of(parts[m])) and other[1]]
+        if len(takers) > 1:
+            raise ProblemError(
+                f"Block {letters[n]} hangs, so {rubs[0]} belongs to another one, but several lie on a "
+                "surface. Write μ right after its own block: 5 kg on slope 30°, μ = 0.2"
+            )
+        if not takers:
+            raise ProblemError(f"Block {letters[n]} hangs in the air, so it has no friction.")
+        parts[n] = [clause for clause in parts[n] if clause not in rubs]
+        _give(parts, rubs, takers, letters, reading)
+    return parts
+
+
+def _give(
+    parts: list[list[str]],
+    rubs: list[str],
+    takers: list[int],
+    letters: dict[int, str],
+    reading: _Reading,
+) -> None:
+    for n in takers:
+        parts[n] += rubs
+    who = " and ".join(letters.get(n, "the block") for n in takers)
+    why = "the only block it can belong to" if len(takers) == 1 else "the blocks on a surface"
+    shown = " and ".join(re.sub(r"^(μ[sk]?)\s*(?:=|of|is)?\s*", r"\1 = ", rub) for rub in rubs)
+    reading.notes.append(f"The friction, {shown}, was put on {who}, {why}.")
 
 
 def _row(parts: list[list[str]], reading: _Reading) -> Problem:
@@ -594,7 +744,7 @@ def _describe(
             reading.ask(Slot("angle", index))
             angle = 20.0
         return replace(block, place=place[0], angle=angle or 0.0)
-    found = re.fullmatch(rf"μ\s*([sk])?\s*(?:=|of|is)?\s*{_VALUE}", clause)
+    found = re.fullmatch(_FRICTION, clause)
     if found:
         value = _value(found[2], "", {"": 1.0}, "", "number")
         if value is None:

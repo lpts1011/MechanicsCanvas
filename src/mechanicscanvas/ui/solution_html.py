@@ -75,7 +75,7 @@ def _cell(text: str, *, keep: bool = False) -> str:
     shown = formula(text)
     # A number and its unit never part ("42.44" on one line, "N" on the next).
     if keep and "⟦" not in shown:
-        shown = shown.replace(" ", "&nbsp;")
+        return f'<td style="white-space:nowrap">{shown}</td>'
     return f"<td>{shown}</td>"
 
 
@@ -85,7 +85,11 @@ def results_html(solution: Solution) -> str:
     # Formulas are too wide for columns, so answers in letters stand below each other.
     tabled = len(solution.rows) > 1 and not solution.in_letters
     if tabled:
-        head = "".join(f'<td bgcolor="{WINDOW}"><b>{name}</b></td>' for name in _COLUMNS)
+        # No heading breaks inside a word when the window is narrow.
+        head = "".join(
+            f'<td bgcolor="{WINDOW}" style="white-space:nowrap"><b>{name}</b></td>'
+            for name in _COLUMNS
+        )
         text += _table(
             [
                 f"<tr>{head}</tr>",

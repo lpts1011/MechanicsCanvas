@@ -1,12 +1,12 @@
-// The page: reads questions, keeps the state in the address, and shows the right screen.
+// The page: takes a set-up or typed text, keeps the state in the address, shows the right screen.
 import {announce, button, copy, finder, focusOn, h, keepPlace, released, scrollTo} from "./dom.js";
 import {Engine} from "./engine.js";
 import {openFind} from "./find.js";
-import {fromFragment, gOf, toFragment} from "./links.js";
-import {meanings, renderQuestion, understood} from "./question.js";
+import {fromFragment, toFragment} from "./links.js";
+import {renderQuestion} from "./question.js";
 import {engineStyle, settings, setUpSettings} from "./settings.js";
 import {fillSheet} from "./sheet.js";
-import {renderSolution} from "./solution.js";
+import {renderSolution, say} from "./solution.js";
 import {setUpTopics} from "./topics.js";
 import {renderTry} from "./tryit.js";
 
@@ -26,13 +26,13 @@ const app = {settings, state: null};
 // Only the latest request may change the screen.
 let latest = 0;
 
-// ----- The line beside the buttons ------------------------------------------------------------
+// ----- The line under the heading -------------------------------------------------------------
 
 const STATES = {
   starting: "Getting ready…",
   ready: "Ready",
   restarting: "The solver stopped and is starting again…",
-  failed: "The solver could not start. Press “Solve it” to try again.",
+  failed: "The solver could not start. It tries again with the next problem.",
 };
 // With a service worker in charge everything is already on this device.
 const kept = Boolean(navigator.serviceWorker?.controller);
@@ -42,7 +42,7 @@ function sayState() {
   const words = [STATES[line.state]];
   if (line.state === "starting" || line.state === "restarting") {
     if (line.arrived) words.push(line.arrived);
-    if (line.waiting) words.push("Your question is next.");
+    if (line.waiting) words.push("Your problem is next.");
   }
   $("engine-state").textContent = words.join(" ");
 }
@@ -57,6 +57,7 @@ app.engine = new Engine(
     // On a first visit the copy for later is made afterwards, so that it takes nothing away
     // from the download that is being waited for.
     if (state === "ready" && !kept) keepForLater();
+    if (state === "ready") fetchRequest().catch((error) => console.warn(error));
   },
   (loaded, total) => {
     if (kept) return;
@@ -68,13 +69,13 @@ app.engine = new Engine(
 );
 app.engine.setStyle(engineStyle());
 
-app.read = (text, g = settings.g) => app.engine.call("read", text, Number(g));
+app.read = (text) => app.engine.call("read", text, Number(settings.g));
 
 // ----- What is kept ---------------------------------------------------------------------------
 
 const DRAFT = "mechanicscanvas.draft";
 
-// The question that is being typed is still there after a reload or a look at the examples.
+// What is being typed is still there after a reload or a look at the examples.
 function keepDraft() {
   try {
     sessionStorage.setItem(DRAFT, box.value);
@@ -98,7 +99,7 @@ function fill(text) {
 }
 
 // What a link does not hold is kept beside the address, for Back and reload: how far a try has
-// come, and the question from before a number was changed. `at` tells whose it is.
+// come, and what was assumed about typed text. `at` tells whose it is.
 let at = "";
 let saving = 0;
 
@@ -106,9 +107,9 @@ function save() {
   clearTimeout(saving);
   saving = 0;
   if (!app.state || location.hash !== at) return;
-  const {progress, original} = app.state;
+  const {progress, notes} = app.state;
   try {
-    history.replaceState({at, progress, original}, "");
+    history.replaceState({at, progress, notes}, "");
   } catch (error) {
     console.warn(error);
   }
@@ -134,7 +135,7 @@ function showStart() {
 function busy(on) {
   document.body.classList.toggle("busy", on);
   for (const id of ["solve", "try-first"]) $(id).disabled = on;
-  if (on) announce(app.engine.ready ? "Solving…" : "Getting ready. Your question is next.");
+  if (on) announce(app.engine.ready ? "Solving…" : "Getting ready. Your problem is next.");
   line.waiting = on;
   sayState();
 }
@@ -142,39 +143,45 @@ function busy(on) {
 function showFailure(text, found) {
   const place = $("failure");
   // The student's own words stay in the box.
-  const use = (example) => () => submit(example);
+  const ways = [
+    h(
+      "p",
+      {},
+      "Pick the set-up that looks like it and type in its numbers. Or let an AI chat translate it, and " +
+        "put the chat’s answer in the box above."
+    ),
+    h("p", {class: "actions"}, button("Pick a set-up", atTop), chatButton(() => text)),
+  ];
   place.replaceChildren(
     h(
       "section",
       {class: "panel failure", role: "alert"},
-      h("h2", {tabindex: "-1"}, "I could not read that yet"),
-      h("p", {class: "error"}, found.error),
-      ...(found.facts?.length
-        ? [h("p", {}, "This is what I did understand:"), understood(text, found.facts), meanings(found.facts)]
-        : []),
-      found.example
-        ? h(
-            "p",
-            {},
-            "Start from the nearest set-up and correct its numbers: ",
-            button(found.example, use(found.example), {class: "link"})
-          )
-        : null
-    ),
-    translateByChat(text),
-    h(
-      "section",
-      {class: "panel"},
-      h("h2", {}, "You can also type it like this"),
-      h("ul", {class: "links"}, CAN_TYPE.map((example) => h("li", {}, button(example, use(example), {class: "link"}))))
+      ...(found.words
+        ? [
+            h("h3", {tabindex: "-1"}, "That is a question in words"),
+            h("p", {}, "This page does not read those, but there are two ways to go on."),
+            ...ways,
+          ]
+        : [
+            h("h3", {tabindex: "-1"}, "That does not work yet"),
+            h("p", {class: "error"}, found.error),
+            h("p", {}, "The short form looks like this:"),
+            h(
+              "ul",
+              {class: "links"},
+              CAN_TYPE.map((example) => h("li", {}, button(example, () => submit(example), {class: "link"})))
+            ),
+            h("p", {}, "Is it a question in words? This page does not read those."),
+            ...ways,
+          ])
     )
   );
   place.hidden = false;
-  focusOn(place.querySelector("h2"));
+  focusOn(place.querySelector("h3"));
   scrollTo(place);
 }
 
-// The solver failed, which says nothing about the question.
+// The solver failed, which says nothing about the problem.
 function showTrouble(error, again) {
   const place = $("failure");
   showStart();
@@ -182,9 +189,9 @@ function showTrouble(error, again) {
     h(
       "section",
       {class: "panel failure", role: "alert"},
-      h("h2", {tabindex: "-1"}, "The solver is not working"),
+      h("h3", {tabindex: "-1"}, "The solver is not working"),
       h("p", {class: "error"}, error.message),
-      h("p", {}, "This has nothing to do with how you wrote your question. It is still in the box above."),
+      h("p", {}, "This has nothing to do with your problem or your numbers."),
       h(
         "p",
         {class: "actions"},
@@ -201,35 +208,26 @@ function showTrouble(error, again) {
     )
   );
   place.hidden = false;
-  focusOn(place.querySelector("h2"));
+  focusOn(place.querySelector("h3"));
   scrollTo(place);
 }
 
-// Rules cannot read every question. A student who uses an AI chat anyway can have it put the
-// question into the short form; the solving and checking still happen here.
-function translateByChat(text) {
-  const done = h("span", {class: "quiet", role: "status"});
-  const copyIt = async () => {
+// The request for an AI chat, to which the question is added. Fetched beforehand, because some
+// browsers only allow copying straight after the click.
+let request = "";
+const fetchRequest = async () => (request ||= await app.engine.call("for_an_assistant", ""));
+
+function chatButton(question) {
+  const made = button("Copy for an AI chat", async () => {
     try {
-      const request = await app.engine.call("for_an_assistant", text);
-      done.textContent = (await copy(request)) ? " Copied. Paste it into the chat." : " Copying is blocked here.";
+      if (!request) await fetchRequest();
+      const done = await copy(request + question().trim());
+      say(made, done ? "Copied. Paste it into the chat." : "Copying is blocked here");
     } catch (error) {
-      done.textContent = ` ${error.message}`;
+      say(made, error.message);
     }
-  };
-  return h(
-    "section",
-    {class: "panel"},
-    h("h2", {}, "Or have the question translated"),
-    h(
-      "p",
-      {},
-      "If you use an AI chat, it can turn your question into the short form below. This copies your question " +
-        "with instructions to translate it, not to solve it. Paste its answer into the box at the top."
-    ),
-    h("p", {}, button("Copy for an AI chat", copyIt), done),
-    h("p", {class: "quiet"}, "Read the result before you trust it: it should say what your question says.")
-  );
+  });
+  return made;
 }
 
 app.markStale = (stale) => {
@@ -294,12 +292,10 @@ function show({stay = "", quietly = false} = {}) {
 // ----- Going from one problem to another ------------------------------------------------------
 
 // Solves and shows a problem. `onfail(message)` deals with one that has no solution; without it
-// the start screen explains what is wrong. `original` is the question in words that this problem
-// was made from by changing something, or that came with a link but says something else.
-async function open({text, question = "", tryFirst = false, original = null}, reading, options = {}) {
-  const {push = true, stay, onfail, progress} = options;
+// the start screen explains what is wrong.
+async function open({text, notes = [], tryFirst = false}, options = {}) {
+  const {push = true, stay, onfail, progress = {}} = options;
   const mine = ++latest;
-  const words = question || original?.question || text;
   busy(true);
   try {
     const solution = await app.engine.call("solution", text);
@@ -311,34 +307,25 @@ async function open({text, question = "", tryFirst = false, original = null}, re
         return;
       }
       showStart();
-      fill(words);
-      showFailure(words, solution);
+      fill(text);
+      showFailure(text, solution);
       return;
     }
     if (push) save();
-    app.state = {
-      text,
-      question,
-      tryFirst,
-      original,
-      solution,
-      reading: reading ?? null,
-      progress: progress ?? {},
-    };
+    app.state = {text, notes, tryFirst, solution, progress};
     if (push) history.pushState(null, "", toFragment(app.state));
     at = location.hash;
     save();
     show({stay});
   } catch (error) {
     if (mine !== latest) return;
-    fill(words);
-    showTrouble(error, () => open({text, question, tryFirst, original}, reading, {push, progress}));
+    showTrouble(error, () => open({text, notes, tryFirst}, {push, progress}));
   } finally {
     if (mine === latest) busy(false);
   }
 }
 
-app.go = (state, reading = state.reading, options = {}) => open(state, reading, options);
+app.go = (state) => open(state);
 
 async function submit(typed, tryFirst = false) {
   const text = typed.trim();
@@ -355,31 +342,12 @@ async function submit(typed, tryFirst = false) {
       showFailure(text, found);
       return;
     }
-    // Typed in the exact way, the text is the problem and not a question about it.
-    const question = found.facts.length ? text : "";
-    await open({text: found.text, question, tryFirst}, found);
+    await open({...found, tryFirst});
   } catch (error) {
     if (mine === latest) showTrouble(error, () => submit(text, tryFirst));
   } finally {
     if (mine === latest) busy(false);
   }
-}
-
-// The problem without what is asked, to recognise it in a question that was read again.
-const bare = (text) => text.replace(/; find .*$/, "");
-
-// Reads a question again, with this g, and looks for a problem in it. `reading` is null if none
-// of its parts is this problem. `text` is the problem as it is written now: old links may write
-// it in another way.
-async function recognise(question, problem, g) {
-  const [found, own] = await Promise.all([app.read(question, g), app.read(problem, g)]);
-  const text = own.ok ? own.text : problem;
-  const parts = found.ok ? [found, ...found.others] : [];
-  let reading = null;
-  if (parts.some((part) => part.text === text)) reading = found;
-  // Something else is asked, so notes about what is asked do not belong to it.
-  else if (parts.some((part) => bare(part.text) === bare(text))) reading = {...found, notes: []};
-  return {found, text, reading};
 }
 
 // What the address says, after opening a link or going back.
@@ -395,64 +363,12 @@ async function follow() {
     showStart();
     return;
   }
-  // Seen while the solver is still on its way.
-  if (!app.engine.ready) {
-    box.value = wanted.question || wanted.text;
-    grow();
-  }
-  let reading = null;
-  let {text, question} = wanted;
-  let original = kept.original ?? null;
-  if (question) {
-    // For its underlined words and its other parts. A link keeps its own g.
-    const mine = ++latest;
-    busy(true);
-    try {
-      const again = await recognise(question, text, gOf(text));
-      if (mine !== latest) return;
-      ({text, reading} = again);
-      if (!reading) {
-        original = {question, text: again.found.ok ? again.found.text : "", linked: true};
-        question = "";
-      }
-    } catch (error) {
-      if (mine !== latest) return;
-      busy(false);
-      box.value = question;
-      showTrouble(error, follow);
-      return;
-    }
-  }
-  await open({text, question, tryFirst: wanted.tryFirst, original}, reading, {
-    push: false,
-    progress: kept.progress,
-  });
+  await open({...wanted, notes: kept.notes}, {push: false, progress: kept.progress});
 }
 
 // ----- Changing a problem ---------------------------------------------------------------------
 
-// To a problem made by changing this one. The question in words is kept for the way back, and
-// comes back by itself when the change is undone.
-app.change = (text, options) => {
-  const {question, text: before, original, tryFirst} = app.state;
-  const from = question ? {question, text: before} : original && {...original, linked: false};
-  if (from?.text === text) return app.back(from, options);
-  return open({text, tryFirst, original: from}, null, options);
-};
-
-app.back = async ({question, text} = app.state.original, options = {}) => {
-  const {tryFirst} = app.state;
-  const mine = ++latest;
-  try {
-    const {reading, found} = await recognise(question, text, gOf(text));
-    if (mine !== latest) return;
-    // Kept from before the reading rules changed: what it is read as now counts.
-    if (reading || !found.ok) await open({text, question, tryFirst}, reading, options);
-    else await open({text: found.text, question, tryFirst}, found, options);
-  } catch (error) {
-    if (mine === latest) showTrouble(error, () => submit(question, tryFirst));
-  }
-};
+app.change = (text, options) => open({text, tryFirst: app.state.tryFirst}, options);
 
 // Changes are made one after another, each to the problem that the one before it left. Each
 // tells whether the page now shows what was typed.
@@ -477,7 +393,7 @@ app.changeNumber = (n, value, {onfail, onsame}) => {
       } else await app.change(found.text, {stay: `field-${n}`, onfail});
       return app.state !== state;
     } catch (error) {
-      showTrouble(error, () => open(state, state.reading, {push: false, progress: state.progress}));
+      showTrouble(error, () => open(state, {push: false, progress: state.progress}));
       return false;
     }
   };
@@ -490,10 +406,9 @@ app.changeText = async (typed, onfail) => {
   try {
     const found = await app.read(typed);
     if (!found.ok) onfail(found.error);
-    else if (found.facts.length) await open({text: found.text, question: typed, tryFirst: state.tryFirst}, found, {onfail});
-    else await app.change(found.text, {onfail});
+    else await open({...found, tryFirst: state.tryFirst}, {onfail});
   } catch (error) {
-    showTrouble(error, () => open(state, state.reading, {push: false, progress: state.progress}));
+    showTrouble(error, () => open(state, {push: false, progress: state.progress}));
   }
 };
 
@@ -518,7 +433,7 @@ app.another = async () => {
       const seed = 1 + Math.floor(Math.random() * 1e6);
       const found = await app.engine.call("practise", state.text, seed);
       if (found.ok && found.text !== state.text) {
-        await open({text: found.text, tryFirst: true}, null);
+        await open({text: found.text, tryFirst: true});
         return true;
       }
     }
@@ -528,16 +443,17 @@ app.another = async () => {
   return false;
 };
 
-app.editQuestion = () => {
-  const {question, original, text} = app.state;
+function atTop() {
+  window.scrollTo(0, 0);
+  focusOn($("start").querySelector("h1"));
+}
+
+app.toStart = () => {
   save();
   $("failure").hidden = true;
   history.pushState(null, "", location.pathname + location.search);
-  latest += 1;
-  showStart();
-  fill(question || original?.question || text);
-  window.scrollTo(0, 0);
-  box.focus();
+  follow();
+  atTop();
 };
 
 app.findValue = (field, name) =>
@@ -576,13 +492,8 @@ $("start").addEventListener("click", (event) => {
 $("new").addEventListener("click", (event) => {
   if (event.ctrlKey || event.metaKey || event.shiftKey) return;
   event.preventDefault();
-  save();
-  $("failure").hidden = true;
-  history.pushState(null, "", location.pathname + location.search);
-  follow();
+  app.toStart();
   fill("");
-  window.scrollTo(0, 0);
-  box.focus();
 });
 $("open-help").addEventListener("click", () => $("help").showModal());
 // Its examples use the chosen g, like the cards.
@@ -601,26 +512,13 @@ async function withChosenG(text) {
   return found.ok ? found.text : text;
 }
 
-async function chooseG({text, question, original, reading}) {
-  const words = question || original?.question;
-  if (words) {
-    const found = await app.read(words);
-    // The question gives its own g.
-    if (found.ok && Number(gOf(found.text)) !== Number(settings.g)) return {text, original, reading};
-  }
-  text = await withChosenG(text);
-  if (question) ({reading} = await recognise(question, text, settings.g));
-  if (original?.text) original = {...original, text: await withChosenG(original.text)};
-  return {text, original, reading};
-}
-
 setUpSettings(async (name) => {
   app.engine.setStyle(engineStyle());
   const {state} = app;
   if ($("problem").hidden || !state) return;
   const mine = ++latest;
   try {
-    const next = name === "g" ? {...state, ...(await chooseG(state))} : state;
+    const next = name === "g" ? {...state, text: await withChosenG(state.text)} : state;
     const solution = await app.engine.call("solution", next.text);
     if (mine !== latest || !solution.ok) return;
     // Another way of writing keeps the work of someone who is trying; another number does not.
@@ -636,14 +534,12 @@ setUpSettings(async (name) => {
 });
 
 setUpTopics($("examples"));
+$("translate").append(h("p", {class: "actions"}, chatButton(() => box.value)));
 box.value ||= draft();
 grow();
 if (location.hash) follow();
-else {
-  // The buttons are off in the page itself: pressed before this script is here, they do nothing.
-  busy(false);
-  box.focus({preventScroll: true});
-}
+// The buttons are off in the page itself: pressed before this script is here, they do nothing.
+else busy(false);
 
 function keepForLater() {
   navigator.serviceWorker

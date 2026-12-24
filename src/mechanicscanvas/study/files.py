@@ -24,8 +24,6 @@ class ProblemFileError(ValueError):
 @dataclass(frozen=True, slots=True)
 class Saved:
     case: Case
-    #: The question in the words it was typed in, if it was not typed in the short form.
-    question: str = ""
     #: Text that was typed but not solved yet. Only an autosave has it.
     typed: str = ""
 
@@ -43,11 +41,8 @@ def write_whole(path: Path, content: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def save_problem(path: Path, case: Case, question: str = "", typed: str = "") -> None:
+def save_problem(path: Path, case: Case, typed: str = "") -> None:
     data = {"format": _FORMAT, "version": _VERSION, "problem": write(case)}
-    if question:
-        # Older versions of the app read only "problem" and ignore this.
-        data["question"] = question
     if typed:
         data["typed"] = typed
     write_whole(path, (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
@@ -68,15 +63,11 @@ def load_saved(path: Path) -> Saved:
         raise ProblemFileError(not_ours)
     if version > _VERSION:
         raise ProblemFileError(f"{path.name} was saved by a newer version of MechanicsCanvas.")
-    question, typed = data.get("question", ""), data.get("typed", "")
+    typed = data.get("typed", "")
     try:
         case = parse(str(data.get("problem", "")))
     except ProblemError as error:
         raise ProblemFileError(
             f"{path.name} holds a problem that cannot be read: {error}"
         ) from None
-    return Saved(
-        case,
-        question if isinstance(question, str) else "",
-        typed if isinstance(typed, str) else "",
-    )
+    return Saved(case, typed if isinstance(typed, str) else "")

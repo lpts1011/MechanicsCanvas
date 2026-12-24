@@ -5,7 +5,7 @@
 A student who meets a force problem should think of this app because it is the quickest way to get unstuck and to learn from it. Four things follow:
 
 1. **It is there.** One link, no installation, on a phone as well as a laptop.
-2. **It takes the question as it is.** Pasted text comes first; the exact notation is for those who want it.
+2. **It starts from a picture.** The student picks the set-up that looks like the question and types its numbers. Nothing can be misread, and little English is needed.
 3. **It covers what is set.** A tool that fails on the second homework question is not opened for the third.
 4. **It checks the student's own work.** An answer alone is easy to get elsewhere. Marking a free-body diagram force by force is not.
 
@@ -14,16 +14,18 @@ It stays exact and explainable. It is not a physics engine, does not guess, and 
 ## How a question becomes an answer
 
 ```text
-text in words ──► study/question.py ──┐
-                                      ├─► the exact notation ──► a case ──► a solution ──► picture, steps, answers
-exact notation ──► study/notation.py ─┘    (one line of text)
+a set-up from examples.py, its numbers in boxes ──┐
+                                                  ├─► a case ──► a solution ──► picture, steps, answers
+the short form, typed or from a link ─────────────┘
 ```
 
-The notation is the hinge. It is what links, saved files, tests and all interfaces share, and it can always be shown to the reader: "I read this as …".
+The short form, one line of text (`study/notation.py`), is the hinge. It is what links, saved files, tests and all interfaces share.
 
-**Reading questions** is rule-based and runs on the device. A wrong reading is worse than none, so a number that is not understood stops the reading or is named in a note, and assumptions are always shown.
+**Boxes.** `api.fields` gives every number of a problem a box: from the blocks for a row, and from the text for the other situations (`study/boxes.py`). So a new set-up needs no form of its own.
 
-When a question cannot be read, the page offers the nearest set-up with the question's own numbers. It can also copy a request for any AI chat to translate the question into the notation. The app sends nothing itself, and what comes back is solved and checked like anything typed.
+**Set-ups** are plain lines in `examples.py`. A test fills in every box of every one of them. When a usual kind of question is missing, add a line there.
+
+**Questions in words are not read.** Version 1.0 was first built with a rule-based reader. After much work it still read only 77 % of new questions at the first try, and it was two fifths of the code, so it was taken out. For a question in words the page can copy a request for any AI chat to translate it into the short form. The app sends nothing itself, and what comes back is solved and checked like anything typed.
 
 **Cases** are either blocks in a row (`domain/problem.py`) or one of five special situations (`domain/special.py`): a lift, a box carried by friction, stacked blocks, forces at a point, a movable pulley.
 
@@ -78,5 +80,5 @@ Everything except `ui/` and `app.py` uses only the standard library. A case neve
 | Choice | Why |
 |---|---|
 | Python in the browser (Pyodide) instead of a second engine in JavaScript | One engine, one set of tests. The cost is a first download of a few megabytes, kept for later visits |
-| Rules instead of a language model for reading questions | Works offline, is free, sends nothing away, and can say exactly what it did not understand. It reads fewer questions than a language model would |
+| Picking a picture and filling in numbers instead of reading the question | Always right about what is meant, works in any language, and small. The cost: the student has to find the set-up, and rare ones have to be written in the short form |
 | Special situations with their own few numbers instead of one general solver | Each has the working a teacher would write; a general solver would only give numbers |
