@@ -1,0 +1,76 @@
+# Builds the web page, tests it in a browser and publishes it from main.
+# Linting and the Python tests are in ci.yml.
+#
+# Before the first run, set Settings > Pages > Source to "GitHub Actions" in the repository on
+# GitHub. Without that the deploy job fails.
+name: Web page
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Cache the Pyodide files
+        uses: actions/cache@v4
+        with:
+          path: web/.pyodide-cache
+          key: pyodide-${{ hashFiles('web/pyodide.lock.json') }}
+      - name: Build the site
+        # Needs nothing but Python itself. Every downloaded file is checked against its SHA-256.
+        run: python web/build.py --out web/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/tests/package-lock.json
+      - name: Install the test tools
+        working-directory: web/tests
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Run the browser tests
+        working-directory: web/tests
+        env:
+          PYTHON: python
+        run: npx playwright test
+      - name: Keep the traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: web/tests/test-results/
+          if-no-files-found: ignore
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: web/dist
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: web-test
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   pull_request:
+  # Lets the release workflow run the same checks before building the apps.
+  workflow_call:
 
 jobs:
   verify:

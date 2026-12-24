@@ -54,7 +54,7 @@ def test_writing_and_reading_back_loses_nothing() -> None:
         ("5 kg on floor, μs = 0.1, μk = 0.3", "μk cannot be more"),
         ("5 kg hanging, F = 5 N", "up or down"),
         ("5 kg on floor, F = 5 N sideways", "not a direction"),
-        ("5 kg on floor, F = 5 lb", "not a force"),
+        ("5 kg on floor, F = 5 lb", "not a force this app reads"),
         ("0 kg on floor", "more than 0"),
         ("3 kg on floor — 4 kg on floor", "how the blocks are joined"),
         ("3 kg on floor — rope — 4 kg hanging", "change direction"),

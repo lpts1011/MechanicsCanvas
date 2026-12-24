@@ -1,0 +1,11 @@
+{
+  "name": "mechanicscanvas-web-tests",
+  "private": true,
+  "description": "Browser tests for the MechanicsCanvas web page",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

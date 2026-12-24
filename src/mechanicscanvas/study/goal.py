@@ -1,131 +1,157 @@
-"""Work backwards: which mass, slope, friction or force gives the result I want?"""
+"""Varying one value of a problem: filling it in, and finding the one that gives a result."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from mechanicscanvas.domain.problem import Place, Problem, ProblemError, check
+from mechanicscanvas.domain.problem import (
+    Force,
+    Given,
+    Place,
+    Problem,
+    ProblemError,
+    Slot,
+    check,
+    direction_name,
+    heading_name,
+)
 from mechanicscanvas.solver.forces import Analysis, analyse, rope_symbol
 
 _POINTS = 480
-_TILT_LIMIT = 89.9
-
-
-@dataclass(frozen=True, slots=True)
-class Change:
-    """A value of the problem that may be varied."""
-
-    kind: str  # mass, angle, friction, force, stiffness or stretch
-    block: int = 0
-    #: Which of the block's forces.
-    number: int = 0
+UNITS = {
+    "mass": "kg",
+    "angle": "°",
+    "friction": "",
+    "force": "N",
+    "tilt": "°",
+    "drag": "N",
+    "stiffness": "N/m",
+    "stretch": "m",
+    "speed": "m/s",
+}
 
 
 @dataclass(frozen=True, slots=True)
 class Wanted:
-    quantity: str  # acceleration, tension or stretch
+    quantity: str  # rest, acceleration, tension or stretch
     #: The rope, for a tension.
     link: int = 0
 
 
 @dataclass(frozen=True, slots=True)
-class GoalAnswer:
-    #: Every value that reaches the target, smallest first.
-    values: tuple[float, ...]
-    #: Smallest and largest result any value can give; None if there was never one result.
-    reachable: tuple[float, float] | None
+class Found:
+    value: float
+    #: What happens then, such as "A down the slope".
+    detail: str = ""
 
 
 @dataclass(frozen=True, slots=True)
-class RestRange:
-    """Values for which everything stays at rest. None: no limit on that side."""
+class GoalAnswer:
+    values: tuple[Found, ...]
+    #: In words: the range for rest, or why nothing fits.
+    text: str = ""
 
-    low: float | None
-    high: float | None
 
-
-def changes(problem: Problem) -> list[Change]:
+def slots(problem: Problem) -> list[Slot]:
+    """Every value that can be varied or left unknown."""
     found = []
     for index, block in enumerate(problem.blocks):
-        found.append(Change("mass", index))
+        found.append(Slot("mass", index))
         # Blocks joined without a pulley share one slope: offer its angle once.
-        shares = index > 0 and not problem.pulleys[index - 1]
+        shares = index > 0 and problem.joints[index - 1] != "pulley"
         if block.place is Place.SLOPE and not shares:
-            found.append(Change("angle", index))
+            found.append(Slot("angle", index))
         if block.place is not Place.HANGING:
-            found.append(Change("friction", index))
-        found += [Change("force", index, number) for number in range(len(block.forces))]
+            found.append(Slot("friction", index))
+        for number, force in enumerate(block.forces):
+            found.append(Slot("force", index, number))
+            if force.angle:
+                found.append(Slot("tilt", index, number))
+        found += [Slot("drag", index, number) for number in range(len(block.drags))]
     tie = problem.tie
     if tie is not None and tie.is_spring:
-        found.append(Change("stiffness"))
+        found.append(Slot("stiffness"))
         if tie.stretch:
-            found.append(Change("stretch"))
+            found.append(Slot("stretch"))
     return found
 
 
-def unit(change: Change) -> str:
-    return {
-        "mass": "kg",
-        "angle": "°",
-        "friction": "",
-        "force": "N",
-        "stiffness": "N/m",
-        "stretch": "m",
-    }[change.kind]
+def unit(slot: Slot) -> str:
+    return UNITS[slot.kind]
 
 
-def current(problem: Problem, change: Change) -> float:
-    block = problem.blocks[change.block]
+def current(problem: Problem, slot: Slot) -> float:
+    block = problem.blocks[slot.block]
     tie = problem.tie
-    if change.kind == "mass":
+    if slot.kind == "mass":
         return block.mass
-    if change.kind == "angle":
+    if slot.kind == "angle":
         return block.angle
-    if change.kind == "friction":
+    if slot.kind == "friction":
         return block.static
-    if change.kind == "force":
-        return block.forces[change.number].size
+    if slot.kind == "force":
+        return block.forces[slot.number].size
+    if slot.kind == "tilt":
+        return block.forces[slot.number].angle
+    if slot.kind == "drag":
+        return block.drags[slot.number].size
+    if slot.kind == "speed":
+        return block.speed
     assert tie is not None and tie.stiffness is not None
-    return tie.stiffness if change.kind == "stiffness" else abs(tie.stretch or 0.0)
+    return tie.stiffness if slot.kind == "stiffness" else abs(tie.stretch or 0.0)
 
 
-def with_value(problem: Problem, change: Change, value: float) -> Problem:
+def with_value(problem: Problem, slot: Slot, value: float) -> Problem:
     """The problem with that one value changed."""
     blocks = list(problem.blocks)
-    block = blocks[change.block]
-    if change.kind == "mass":
-        blocks[change.block] = replace(block, mass=value)
-    elif change.kind == "angle":
-        index = change.block
-        blocks[index] = replace(block, angle=value)
-        while index < len(blocks) - 1 and not problem.pulleys[index]:
-            index += 1
-            blocks[index] = replace(blocks[index], angle=value)
-    elif change.kind == "friction":
+    block = blocks[slot.block]
+    if slot.kind == "mass":
+        block = replace(block, mass=value)
+    elif slot.kind == "angle":
+        block = replace(block, angle=value)
+        # One slope has one angle, whichever of its blocks was asked about.
+        for step in (1, -1):
+            index = slot.block
+            while 0 <= index + step < len(blocks):
+                if problem.joints[min(index, index + step)] == "pulley":
+                    break
+                index += step
+                blocks[index] = replace(blocks[index], angle=value)
+    elif slot.kind == "friction":
         # Keep μk the same fraction of μs.
-        ratio = block.kinetic / block.static if block.static else 1.0
-        blocks[change.block] = replace(block, static=value, kinetic=value * ratio)
-    elif change.kind == "force":
+        ratio = float(block.kinetic) / float(block.static) if block.static else 1.0
+        kinetic = value if ratio == 1.0 else float(value) * ratio
+        block = replace(block, static=value, kinetic=kinetic)
+    elif slot.kind in ("force", "tilt"):
         forces = list(block.forces)
-        forces[change.number] = replace(forces[change.number], size=value)
-        blocks[change.block] = replace(block, forces=tuple(forces))
+        old: Force = forces[slot.number]
+        forces[slot.number] = (
+            replace(old, size=value) if slot.kind == "force" else replace(old, angle=value)
+        )
+        block = replace(block, forces=tuple(forces))
+    elif slot.kind == "drag":
+        drags = list(block.drags)
+        drags[slot.number] = replace(drags[slot.number], size=value)
+        block = replace(block, drags=tuple(drags))
+    elif slot.kind == "speed":
+        block = replace(block, speed=value)
     else:
         tie = problem.tie
         assert tie is not None
-        if change.kind == "stiffness":
+        if slot.kind == "stiffness":
             tie = replace(tie, stiffness=value)
         else:
             tie = replace(tie, stretch=math.copysign(value, tie.stretch or 1.0))
         side = {"start": tie} if problem.start is not None else {"end": tie}
         return check(replace(problem, **side))  # type: ignore[arg-type]
+    blocks[slot.block] = block
     return check(replace(problem, blocks=tuple(blocks)))
 
 
 def wants(problem: Problem) -> list[Wanted]:
     """The results that can be asked for."""
-    found = [Wanted("acceleration")]
+    found = [Wanted("rest"), Wanted("acceleration")]
     count = len(problem.blocks)
     found += [Wanted("tension", link) for link in range(1, count)]
     tie = problem.tie
@@ -137,110 +163,124 @@ def wants(problem: Problem) -> list[Wanted]:
 
 
 def want_name(problem: Problem, wanted: Wanted) -> str:
+    if wanted.quantity == "rest":
+        return "everything at rest"
     if wanted.quantity == "tension":
-        return f"tension {rope_symbol(problem, wanted.link)}"
+        name = rope_symbol(problem, wanted.link)
+        return f"contact force {name}" if name.startswith("C") else f"tension {name}"
     return "stretch of the spring" if wanted.quantity == "stretch" else "acceleration"
 
 
-def _analysis(problem: Problem, change: Change, value: float) -> Analysis | None:
-    try:
-        return analyse(with_value(problem, change, value))
-    except ProblemError:
-        return None
-
-
-def measure(result: Analysis, wanted: Wanted) -> float | None:
+def _measure(result: Analysis, wanted: Wanted) -> float | None:
     """Size of the wanted quantity, or None where Newton's laws leave a range."""
-    if wanted.quantity == "acceleration":
-        return max(abs(a) for a in result.outcome.acceleration)
     if wanted.quantity == "stretch":
         return abs(result.stretch or 0.0)
     low, high = result.outcome.tension_range[wanted.link]
     if high - low > 1e-6 * (1.0 + abs(low)):
         return None
-    return result.outcome.tension[wanted.link]
+    return abs(result.outcome.tension[wanted.link])
 
 
-def _grid(change: Change) -> list[float]:
-    if change.kind == "angle":
-        return [0.1 + (_TILT_LIMIT - 0.1) * n / _POINTS for n in range(_POINTS + 1)]
-    if change.kind == "friction":
+def find_value(problem: Problem, slot: Slot, wanted: Wanted, target: float = 0.0) -> GoalAnswer:
+    """Every value of ``slot`` that gives the wanted result, or why there is none."""
+    from .settle import NAMES, settle
+
+    problem = replace(problem, given=None, journey=None, unknown=slot)
+    if wanted.quantity == "rest" or (wanted.quantity == "acceleration" and not target):
+        try:
+            answer = settle(replace(problem, given=Given("rest"))).answers[0]
+        except ProblemError as error:
+            return GoalAnswer((), str(error))
+        single = () if answer.value is None else (Found(answer.value, "at rest"),)
+        return GoalAnswer(single, f"Everything stays at rest for a {answer.name} of {answer.text}.")
+    if wanted.quantity == "acceleration":
+        found = []
+        reason = ""
+        for sign in (1, -1):
+            # Both ways are tried, so a minus sign adds nothing.
+            given = Given("acceleration", 0, heading_name(problem, 0, sign), abs(target))
+            try:
+                value = settle(replace(problem, given=given)).answers[0].value
+            except ProblemError as error:
+                reason = reason or str(error)
+                continue
+            # The equation assumes that it moves; with too much friction it would not.
+            if value is not None and _really_gives(problem, slot, value, sign * abs(target)):
+                found.append(Found(value, _all_ways(problem, sign)))
+        if found:
+            return GoalAnswer(tuple(sorted(found, key=lambda item: item.value)))
+        if "cancels" in reason:
+            return GoalAnswer((), reason)
+        return GoalAnswer((), f"No {NAMES[slot.kind]} gives that acceleration.")
+    return _search(replace(problem, unknown=None), slot, wanted, target)
+
+
+def _really_gives(problem: Problem, slot: Slot, value: float, wanted: float) -> bool:
+    try:
+        made = analyse(with_value(replace(problem, unknown=None), slot, value))
+    except ProblemError:
+        return False
+    a = made.outcome.acceleration[0]
+    return math.isclose(a, wanted, rel_tol=1e-6)
+
+
+def _all_ways(problem: Problem, sign: int) -> str:
+    if len(problem.blocks) == 1:
+        return direction_name(problem, 0, sign)
+    return f"{problem.blocks[0].name} {direction_name(problem, 0, sign)}"
+
+
+def _search(problem: Problem, slot: Slot, wanted: Wanted, target: float) -> GoalAnswer:
+    """Tensions can depend on a value in any way, so look along a grid and narrow down."""
+
+    def result(value: float) -> float | None:
+        try:
+            return _measure(analyse(with_value(problem, slot, value)), wanted)
+        except ProblemError:
+            return None
+
+    points = [(value, result(value)) for value in _grid(slot)]
+    known = [size for _, size in points if size is not None]
+    if not known:
+        return GoalAnswer((), "Newton's laws do not settle on one value for that here.")
+    if max(known) - min(known) <= 1e-9 * (1.0 + max(known)):
+        return GoalAnswer((), f"It is {known[0]:.4g} whatever that value is.")
+    values: list[Found] = []
+    for (low, one), (high, two) in zip(points, points[1:], strict=False):
+        if one is None or two is None or (one < target) == (two < target):
+            continue
+        below = one < target
+        for _ in range(80):
+            middle = (low + high) / 2
+            size = result(middle)
+            if size is not None and (size < target) == below:
+                low = middle
+            else:
+                high = middle
+        # Starting to slide makes the result jump; a jump past the target is no answer.
+        size = result(high)
+        if size is not None and abs(size - target) <= 1e-6 * max(1.0, target):
+            values.append(Found(high))
+    if values:
+        return GoalAnswer(tuple(values[:4]))
+    return GoalAnswer(
+        (),
+        f"Nothing gives that. With everything else as it is, it lies between about "
+        f"{min(known):.3g} and {max(known):.3g} N.",
+    )
+
+
+def _grid(slot: Slot) -> list[float]:
+    if slot.kind in ("angle", "tilt"):
+        return [0.1 + 89.8 * n / _POINTS for n in range(_POINTS + 1)]
+    if slot.kind == "friction":
         return [3.0 * n / _POINTS for n in range(_POINTS + 1)]
     low, high = {
         "mass": (1e-3, 1e5),
         "force": (1e-3, 1e6),
+        "drag": (1e-3, 1e6),
         "stiffness": (1e-1, 1e7),
         "stretch": (1e-4, 1e1),
-    }[change.kind]
+        "speed": (1e-3, 1e3),
+    }[slot.kind]
     return [low * (high / low) ** (n / _POINTS) for n in range(_POINTS + 1)]
-
-
-def _halve(low: float, high: float, is_low: Callable[[float], bool]) -> float:
-    for _ in range(80):
-        middle = (low + high) / 2
-        if is_low(middle):
-            low = middle
-        else:
-            high = middle
-    return (low + high) / 2
-
-
-def find_value(problem: Problem, change: Change, wanted: Wanted, target: float) -> GoalAnswer:
-    """Every value of ``change`` for which the wanted quantity has this size."""
-
-    def result(value: float) -> float | None:
-        found = _analysis(problem, change, value)
-        return None if found is None else measure(found, wanted)
-
-    points = [(value, result(value)) for value in _grid(change)]
-    known = [size for _, size in points if size is not None]
-    if not known:
-        return GoalAnswer((), None)
-    values: list[float] = []
-    close = 1e-6 * max(1.0, target)
-    for (low, one), (high, two) in zip(points, points[1:], strict=False):
-        if one is None or two is None:
-            continue
-        if one == target:
-            values.append(low)
-        elif (one < target) != (two < target):
-            below = one < target
-
-            def is_low(value: float, below: bool = below) -> bool:
-                size = result(value)
-                return size is not None and (size < target) == below
-
-            value = _halve(low, high, is_low)
-            # Starting to slide makes the result jump; a jump past the target is no answer.
-            size = result(value)
-            if size is not None and abs(size - target) <= close:
-                values.append(value)
-    return GoalAnswer(tuple(values), (min(known), max(known)))
-
-
-def rest_ranges(problem: Problem, change: Change) -> list[RestRange]:
-    """Every stretch of values for which nothing moves."""
-
-    def still(value: float) -> bool:
-        found = _analysis(problem, change, value)
-        return found is not None and found.at_rest
-
-    grid = _grid(change)
-    states = [still(value) for value in grid]
-    ranges: list[RestRange] = []
-    low: float | None = None
-    inside = states[0]
-    for (one, was), (two, now) in zip(
-        zip(grid, states, strict=True), zip(grid[1:], states[1:], strict=True), strict=False
-    ):
-        if was == now:
-            continue
-        edge = _halve(one, two, lambda value, was=was: still(value) == was)  # type: ignore[misc]
-        if now:
-            low, inside = edge, True
-        else:
-            ranges.append(RestRange(low, edge))
-            low, inside = None, False
-    if inside:
-        ranges.append(RestRange(low, None))
-    return ranges

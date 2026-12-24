@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mechanicscanvas"
 dynamic = ["version"]
-description = "Solve force problems step by step: type or build one, get the free-body diagrams and the working"
+description = "Paste a force problem and get its free-body diagrams and the working, or have your own diagram checked"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -51,6 +51,10 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.pycodestyle]
+# Sentences and patterns read better whole than cut in the middle.
+max-line-length = 118
 
 [tool.mypy]
 python_version = "3.12"

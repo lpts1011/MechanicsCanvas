@@ -1,15 +1,19 @@
-"""A force problem: blocks in a row, joined by ropes and pulleys, perhaps tied to a wall.
+"""A force problem: blocks in a row, joined by ropes, rods or contact, perhaps tied to a wall.
 
-Blocks are listed from left to right. Going along the row is "forwards"; every block
-can only move forwards or backwards along its own surface, or up and down if it hangs.
+Blocks are listed from left to right. Going along the row is "forwards"; every block can only
+move forwards or backwards along its own surface, or up and down if it hangs or slides on a
+wall. Other situations (lifts, stacked blocks, ropes at angles, movable pulleys) are in
+``special.py``.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
+
+from .values import is_letter
 
 MAX_BLOCKS = 6
 DEFAULT_G = 9.8
@@ -23,20 +27,26 @@ class Place(StrEnum):
     FLOOR = "floor"
     SLOPE = "slope"
     HANGING = "hanging"
+    WALL = "wall"
 
 
-#: Directions a force can have in each place. "horizontal" pushes into the slope.
+#: Directions a force can have in each place. "horizontal" pushes into the slope, and
+#: "into" presses on the wall.
 FORCE_DIRECTIONS = {
     Place.FLOOR: ("right", "left", "up", "down"),
     Place.SLOPE: ("up", "down", "horizontal"),
     Place.HANGING: ("up", "down"),
+    Place.WALL: ("into", "up", "down"),
 }
 #: Directions a block can move in.
 HEADINGS = {
     Place.FLOOR: ("right", "left"),
     Place.SLOPE: ("up", "down"),
     Place.HANGING: ("up", "down"),
+    Place.WALL: ("up", "down"),
 }
+#: How neighbours can be joined.
+ROPE, PULLEY, TOUCH, ROD = "rope", "pulley", "touch", "rod"
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +54,20 @@ class Force:
     size: float
     direction: str
     #: Degrees away from the surface: positive pulls up off it, negative presses into it.
+    #: For a force "into" a wall: degrees above the horizontal.
     angle: float = 0.0
+    #: The letter the question uses for it, if that is not F.
+    name: str = ""
+    #: Stiffness of a spring through which this force pulls, if there is one.
+    spring: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class Drag:
+    """A force of fixed size that only ever opposes motion: air, brakes, a given friction."""
+
+    size: float
+    kind: str = "resistance"  # resistance, braking or friction
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +82,7 @@ class Block:
     forces: tuple[Force, ...] = ()
     speed: float = 0.0
     heading: str = ""
+    drags: tuple[Drag, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +92,8 @@ class Tie:
     stiffness: float | None = None
     #: Metres longer than its natural length (negative: squashed). None: whatever holds it still.
     stretch: float | None = None
+    #: Length without a load, when the question is about the spring's whole length.
+    natural: float | None = None
 
     @property
     def is_spring(self) -> bool:
@@ -76,21 +102,63 @@ class Tie:
 
 @dataclass(frozen=True, slots=True)
 class After:
-    """The moment to answer for: so many seconds, or so many metres, after the start."""
+    """The moment to answer for: after so many seconds or metres, or at a certain speed."""
 
     amount: float
-    unit: str  # "s" or "m"
+    unit: str  # "s", "m" or "m/s"
+
+
+@dataclass(frozen=True, slots=True)
+class Slot:
+    """One value of a problem, so that it can be unknown, varied or shown in a box."""
+
+    kind: str  # mass, angle, friction, force, tilt, drag, stiffness, stretch or speed
+    block: int = 0
+    #: Which of the block's forces or drags.
+    number: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Given:
+    """Something known about the motion instead of about the forces."""
+
+    #: "acceleration" (of ``value``), "steady" speed, on the point of "slipping", "rest", or
+    #: the "period" of a swing on a spring.
+    kind: str
+    block: int = 0
+    heading: str = ""
+    value: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class Journey:
+    """Constant-acceleration data: any three of start speed, end speed, distance and time."""
+
+    block: int
+    heading: str
+    start: float | None = 0.0
+    end: float | None = None
+    distance: float | None = None
+    time: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Problem:
     blocks: tuple[Block, ...]
-    #: For each pair of neighbours, whether their rope goes over a pulley.
-    pulleys: tuple[bool, ...] = ()
+    #: What joins each block to the next.
+    joints: tuple[str, ...] = ()
     start: Tie | None = None
     end: Tie | None = None
     g: float = DEFAULT_G
     after: After | None = None
+    #: The value written as "?", with a placeholder in its place.
+    unknown: Slot | None = None
+    given: Given | None = None
+    journey: Journey | None = None
+    #: How far above the ground the outermost hanging blocks start (by block), if it matters.
+    ground: tuple[int, float] | None = None
+    #: What the question asks for: a, T, N, f, v, s, t, R (force on the pulley)...
+    find: tuple[str, ...] = field(default=())
 
     def index(self, name: str) -> int:
         return next(i for i, block in enumerate(self.blocks) if block.name == name)
@@ -99,6 +167,10 @@ class Problem:
     def tie(self) -> Tie | None:
         return self.start or self.end
 
+    @property
+    def pulleys(self) -> tuple[bool, ...]:
+        return tuple(joint == PULLEY for joint in self.joints)
+
 
 def names() -> Iterator[str]:
     yield from "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -106,7 +178,7 @@ def names() -> Iterator[str]:
 
 def group(problem: Problem, index: int) -> int:
     """How many pulleys come before this block."""
-    return sum(problem.pulleys[:index])
+    return problem.joints[:index].count(PULLEY)
 
 
 def climb(problem: Problem, index: int) -> float:
@@ -114,10 +186,10 @@ def climb(problem: Problem, index: int) -> float:
     block = problem.blocks[index]
     if block.place is Place.FLOOR:
         return 0.0
-    steepness = 90.0 if block.place is Place.HANGING else block.angle
+    steepness = float(block.angle) if block.place is Place.SLOPE else 90.0
     # Without a pulley, a wall or ceiling holds a slope or a hanging row from its top end.
     before_top = group(problem, index) == 0
-    rising = before_top if any(problem.pulleys) else problem.start is None
+    rising = before_top if PULLEY in problem.joints else problem.start is None
     return steepness if rising else -steepness
 
 
@@ -129,26 +201,63 @@ def forward_sign(problem: Problem, index: int, direction: str) -> int:
     return -uphill if direction == "down" else uphill
 
 
+def heading_name(problem: Problem, index: int, sign: float) -> str:
+    """The short word for forwards (or backwards): right, left, up or down."""
+    if problem.blocks[index].place is Place.FLOOR:
+        return "right" if sign > 0 else "left"
+    return "up" if sign * climb(problem, index) > 0 else "down"
+
+
 def direction_name(problem: Problem, index: int, sign: float) -> str:
     """Which way is forwards (or backwards) for this block, in words."""
-    block = problem.blocks[index]
-    if block.place is Place.FLOOR:
-        return "to the right" if sign > 0 else "to the left"
-    word = "up" if sign * climb(problem, index) > 0 else "down"
-    return f"{word} the slope" if block.place is Place.SLOPE else f"{word}wards"
+    word = heading_name(problem, index, sign)
+    place = problem.blocks[index].place
+    if place is Place.FLOOR:
+        return f"to the {word}"
+    if place is Place.SLOPE:
+        return f"{word} the slope"
+    return f"{word} the wall" if place is Place.WALL else f"{word}wards"
 
 
 def start_velocity(problem: Problem) -> float:
     """Forward velocity at the start, shared by the whole row."""
     for index, block in enumerate(problem.blocks):
         if block.speed:
-            return block.speed * forward_sign(problem, index, block.heading)
+            return float(block.speed) * forward_sign(problem, index, block.heading)
     return 0.0
+
+
+def start_direction(problem: Problem) -> int:
+    """Which way the row is moving at the start (0: it is not), even if no speed is given."""
+    velocity = start_velocity(problem)
+    if velocity:
+        return 1 if velocity > 0 else -1
+    if problem.given is not None and problem.given.kind == "steady":
+        return forward_sign(problem, problem.given.block, problem.given.heading)
+    return 0
+
+
+def letters(problem: Problem) -> bool:
+    """Whether any value is a letter instead of a number."""
+    if is_letter(problem.g):
+        return True
+    values = []
+    for block in problem.blocks:
+        values += [block.mass, block.angle, block.static, block.kinetic, block.speed]
+        values += [value for force in block.forces for value in (force.size, force.angle)]
+        values += [drag.size for drag in block.drags]
+    if problem.tie is not None:
+        values += [problem.tie.stiffness or 0.0, problem.tie.stretch or 0.0]
+    if problem.given is not None:
+        values.append(problem.given.value)
+    return any(is_letter(value) for value in values)
 
 
 def _positive(value: float, what: str) -> None:
     if not math.isfinite(value) or value <= 0:
         raise ProblemError(f"{what} must be more than 0.")
+    if value > 1e12 or value < 1e-12:
+        raise ProblemError(f"{what} is far outside anything this app can draw or solve.")
 
 
 def check(problem: Problem) -> Problem:
@@ -160,20 +269,21 @@ def check(problem: Problem) -> Problem:
         raise ProblemError(f"That is {len(blocks)} blocks; {MAX_BLOCKS} is the most.")
     if len({block.name for block in blocks}) < len(blocks):
         raise ProblemError("Two blocks have the same name.")
-    if len(problem.pulleys) != len(blocks) - 1:
+    if len(problem.joints) != len(blocks) - 1:
         raise ProblemError("Every two neighbouring blocks need one rope between them.")
     _positive(problem.g, "g")
-    for index, block in enumerate(blocks):
-        _check_block(problem, index, block)
+    for block in blocks:
+        _check_block(problem, block)
     _check_row(problem)
     _check_ties(problem)
     _check_speeds(problem)
+    _check_question(problem)
     if problem.after is not None:
         _positive(problem.after.amount, "The time or distance after the start")
     return problem
 
 
-def _check_block(problem: Problem, index: int, block: Block) -> None:
+def _check_block(problem: Problem, block: Block) -> None:
     name = block.name
     _positive(block.mass, f"The mass of {name}")
     if block.place is Place.SLOPE and not 0 < block.angle < 90:
@@ -186,14 +296,19 @@ def _check_block(problem: Problem, index: int, block: Block) -> None:
         )
     if block.place is Place.HANGING and block.static:
         raise ProblemError(f"{name} hangs in the air, so it has no friction.")
+    for drag in block.drags:
+        _positive(drag.size, f"The {drag.kind} on {name}")
     for force in block.forces:
         _positive(force.size, f"The force on {name}")
         if force.direction not in FORCE_DIRECTIONS[block.place]:
             allowed = ", ".join(FORCE_DIRECTIONS[block.place])
             raise ProblemError(f"A force on {name} can point: {allowed}.")
         if force.angle:
-            along = force.direction in HEADINGS[block.place] and block.place is not Place.HANGING
-            if not along:
+            along = force.direction in HEADINGS[block.place] and block.place in (
+                Place.FLOOR,
+                Place.SLOPE,
+            )
+            if not along and force.direction != "into":
                 raise ProblemError(
                     f"Only a force along the surface can be tilted, so give the force on {name} "
                     "no angle."
@@ -208,22 +323,29 @@ def _check_block(problem: Problem, index: int, block: Block) -> None:
 
 def _check_row(problem: Problem) -> None:
     blocks = problem.blocks
-    if sum(problem.pulleys) > 2:
-        raise ProblemError("Two pulleys are the most this app can draw.")
-    for one, two, pulley in zip(blocks, blocks[1:], problem.pulleys, strict=False):
+    if problem.joints.count(PULLEY) > 2:
+        raise ProblemError("Two fixed pulleys are the most this app can draw.")
+    if len(blocks) > 1 and any(block.place is Place.WALL for block in blocks):
+        raise ProblemError("A block pressed against a wall has to be on its own.")
+    for one, two, joint in zip(blocks, blocks[1:], problem.joints, strict=False):
         pair = f"{one.name} and {two.name}"
-        if pulley:
+        alike = one.place is two.place and (
+            one.place is not Place.SLOPE or math.isclose(one.angle, two.angle)
+        )
+        if joint == PULLEY:
             if one.place is Place.FLOOR and two.place is Place.FLOOR:
                 raise ProblemError(
                     f"{pair} are both on the floor, so their rope needs no pulley. Write: — rope —"
                 )
-        elif one.place is not two.place or (
-            one.place is Place.SLOPE and not math.isclose(one.angle, two.angle)
-        ):
-            raise ProblemError(
-                f"The rope between {pair} has to change direction. Write: — rope over pulley —"
-            )
-    if sum(problem.pulleys) == 2:
+        elif not alike:
+            if joint == ROPE:
+                raise ProblemError(
+                    f"The rope between {pair} has to change direction. Write: — rope over pulley —"
+                )
+            raise ProblemError(f"{pair} have to be on the same surface to touch or share a rod.")
+        elif joint == TOUCH and one.place is Place.HANGING:
+            raise ProblemError(f"{pair} hang in the air, so join them with a rope.")
+    if problem.joints.count(PULLEY) == 2:
         for index, block in enumerate(blocks):
             if group(problem, index) == 1 and block.place is not Place.FLOOR:
                 raise ProblemError(
@@ -235,6 +357,8 @@ def _check_ties(problem: Problem) -> None:
     if problem.start is not None and problem.end is not None:
         raise ProblemError("Only one end can be tied to a wall.")
     tie = problem.tie
+    if tie is not None and any(block.place is Place.WALL for block in problem.blocks):
+        raise ProblemError("A block pressed against a wall cannot be tied up as well.")
     if tie is None or not tie.is_spring:
         return
     assert tie.stiffness is not None
@@ -255,8 +379,8 @@ def _check_speeds(problem: Problem) -> None:
     for block, other in moving[1:]:
         if not math.isclose(other, velocity):
             raise ProblemError(
-                f"The rope joins {first.name} and {block.name}, so they must move at the same "
-                "speed along it. Give the speed once."
+                f"{first.name} and {block.name} are joined, so they must move at the same "
+                "speed. Give the speed once."
             )
     tie = problem.tie
     if tie is not None and not tie.is_spring:
@@ -265,3 +389,19 @@ def _check_speeds(problem: Problem) -> None:
         raise ProblemError(
             "Say how far the spring is stretched when the block is moving: stretched 0 cm."
         )
+
+
+def _check_question(problem: Problem) -> None:
+    for about in (problem.given, problem.journey):
+        if about is None or not about.heading:
+            continue
+        place = problem.blocks[about.block].place
+        if about.heading not in HEADINGS[place]:
+            name = problem.blocks[about.block].name
+            raise ProblemError(f"{name} can move: {' or '.join(HEADINGS[place])}.")
+    if problem.ground is not None:
+        index, height = problem.ground
+        _positive(height, "The height above the ground")
+        ends = (0, len(problem.blocks) - 1)
+        if problem.blocks[index].place is not Place.HANGING or index not in ends:
+            raise ProblemError("Only a hanging block at an end of the row can reach the ground.")

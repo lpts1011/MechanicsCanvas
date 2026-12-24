@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
@@ -11,6 +12,7 @@ from PySide6.QtCore import QEvent, QLockFile, QObject, QStandardPaths
 from PySide6.QtGui import QColor, QFileOpenEvent, QFont, QIcon, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
 
+from .examples import EXAMPLES
 from .ui import theme
 from .ui.main_window import MainWindow
 from .ui.session_store import SessionStore
@@ -76,11 +78,36 @@ def configure_application(app: QApplication) -> None:
     app.setStyleSheet(theme.STYLESHEET)
 
 
+def self_test() -> int:
+    """Solve, draw and export each example, for ``scripts/smoke_test_app.py``.
+
+    A packaged app that lacks a Qt library or a data file may still open its window.
+    """
+    window = MainWindow()
+    window.show()
+    with tempfile.TemporaryDirectory() as folder:
+        for number, example in enumerate(EXAMPLES):
+            window.open_example(example)
+            picture = window.grab().toImage()
+            if picture.isNull():
+                raise RuntimeError(f"Nothing was drawn for {example.title}")
+            if number < 3:
+                for name, write in (("a.pdf", window.write_pdf), ("a.png", window.write_png)):
+                    path = Path(folder) / name
+                    write(path)
+                    if path.stat().st_size < 5000:
+                        raise RuntimeError(f"{name} is empty for {example.title}")
+    print(f"Self-test passed: {len(EXAMPLES)} examples solved and drawn")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv if argv is None else argv)
     instance = QApplication.instance()
     app = instance if isinstance(instance, QApplication) else QApplication(arguments)
     configure_application(app)
+    if "--self-test" in arguments:
+        return self_test()
     data = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
     store, lock = session_store(Path(data)) if data else (None, None)
     window = MainWindow(store=store)

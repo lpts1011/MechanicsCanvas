@@ -2,48 +2,81 @@
 
 ## Aim
 
-The hard part of a force problem is the free-body diagram: whether a force is missing, and which way friction points. A calculator does not help there. MechanicsCanvas should make that part visible, and decide *whether* and *which way* things move before using F = ma.
+A student who meets a force problem should think of this app because it is the quickest way to get unstuck and to learn from it. Four things follow:
 
-It is deliberately not a physics engine. It covers blocks, floors, slopes, ropes, pulleys, friction, springs and applied forces, and says plainly when a problem is outside that.
+1. **It is there.** One link, no installation, on a phone as well as a laptop.
+2. **It takes the question as it is.** Pasted text comes first; the exact notation is for those who want it.
+3. **It covers what is set.** A tool that fails on the second homework question is not opened for the third.
+4. **It checks the student's own work.** An answer alone is easy to get elsewhere. Marking a free-body diagram force by force is not.
 
-## Approaches considered
+It stays exact and explainable. It is not a physics engine, does not guess, and says so when a question is outside what it knows.
 
-| Approach | Why, or why not |
-|---|---|
-| A row of blocks joined by ropes, each moving along one line | Chosen. It covers the usual homework problems, and every answer is exact and can be explained |
-| A general 2D physics engine | Free shapes, but approximate numbers and no steps to show |
-| One formula per kind of problem | Short to write, but every new combination needs a new formula, and the test for rest is easily forgotten |
+## How a question becomes an answer
 
-The app uses Python and PySide6, like CircuitCanvas, so the look, playback, autosave and packaging are shared.
+```text
+text in words ──► study/question.py ──┐
+                                      ├─► the exact notation ──► a case ──► a solution ──► picture, steps, answers
+exact notation ──► study/notation.py ─┘    (one line of text)
+```
 
-## Method
+The notation is the hinge. It is what links, saved files, tests and all interfaces share, and it can always be shown to the reader: "I read this as …".
+
+**Reading questions** is rule-based and runs on the device. A wrong reading is worse than none, so a number that is not understood stops the reading or is named in a note, and assumptions are always shown.
+
+When a question cannot be read, the page offers the nearest set-up with the question's own numbers. It can also copy a request for any AI chat to translate the question into the notation. The app sends nothing itself, and what comes back is solved and checked like anything typed.
+
+**Cases** are either blocks in a row (`domain/problem.py`) or one of five special situations (`domain/special.py`): a lift, a box carried by friction, stacked blocks, forces at a point, a movable pulley.
+
+## Method for a row of blocks
 
 Block *i* moves along one line, with forwards positive:
 
     m a = drive + friction + tension after − tension before
 
-*Drive* is every force along the line except friction and the links. The solver (`solver/chain.py`) works in this order:
+*Drive* is every force along the line except friction and the links. `solver/chain.py` works in this order:
 
-1. **Can everything stay at rest?** The possible tension of each rope is passed along the row as a range, once from each end, using |friction| ≤ μs·N and tension ≥ 0. If the ranges meet, everything rests, and what is left is the exact range of each tension and friction force.
-2. **If not, what moves?** It tries tight ropes first, then every choice of slack ropes. In each group of blocks joined by tight ropes, friction opposes the net drive (or the motion, if it is already moving). A choice counts only if no rope pushes, no slack rope is being stretched, and every direction agrees with its acceleration.
+1. **Can everything stay at rest?** The possible force in each link is passed along the row as a range, once from each end, using |friction| ≤ μs·N, ropes that only pull, and contacts that only push. If the ranges meet, everything rests, and what is left is the exact range of each force.
+2. **If not, what moves?** It tries links that hold first, then every choice of links that let go. In each group that keeps together, friction opposes the net drive (or the motion, if it is already moving). A choice counts only if no rope pushes, no contact pulls, nothing overlaps or stretches, and every direction agrees with its acceleration.
 3. If static friction is larger than sliding friction, a rope can jerk loose a block that friction could have held alone. This is tried last.
 
-A spring of known stretch is part of the drive. A spring of unknown stretch acts as a rigid link, whose force gives the stretch.
+**Motion** (`solver/motion.py`) is a list of stages with exact formulas: constant acceleration, or a swing on a spring. A stage ends when a block stops or lands, or a link lets go, and the solver decides again. Jerks and collisions are not worked out; the motion ends there and says why.
 
-**Motion** (`solver/motion.py`) is a list of stages with exact formulas: constant acceleration, or a swing on a spring. A stage ends when a block stops or a rope goes slack, and the solver decides again. If a slack rope pulls tight, the motion ends there, because that jerk is a collision.
+**Unknown values** (`study/settle.py`): "constant speed", "accelerates at 2 m/s²", "about to slip" or speeds and distances give one equation along the motion. `study/algebra.py` isolates the unknown, so the working shows a formula first and then the numbers. "Stays at rest" is solved twice, once for each way of slipping, which gives a range. Everything that depends on the unknown is then a range too (`study/spread.py`); the picture is drawn for one value inside it and says so.
 
-**Checking** (`solver/forces.py`): the arrows that are drawn are summed in x and y for every block and compared with m·a. This does not rely on the solver.
+**Letters** are numbers that remember their name. A sample value decides which way things move; the formula is then written for that case, with its condition.
+
+## Checks before an answer is shown
+
+- The arrows that are drawn are added up in x and y for every body and compared with m·a. This does not rely on the solver.
+- A formula is compared with the numerical solver.
+- An unknown value is put back in, and the motion must come out as described.
+
+If any of these fails, no answer is shown.
+
+## Learning tools
+
+- `study/marking.py` compares a student's arrows with the true ones and explains each difference from this very problem. For a wrong number it solves the problem again with each usual mistake in it (friction taken as μN at rest, sine and cosine swapped, tension equal to the weight…) and names the mistake only if it gives the number that was typed, to the figures typed.
+- `study/practice.py` makes a similar problem with new numbers, sometimes one that moves and sometimes one that does not.
+- `study/describe.py` writes any case as a question in words.
 
 ## Code
 
 ```text
-domain/   problem.py  the problem and its rules     edit.py  changing it one piece at a time
-solver/   chain.py    rest or motion                forces.py  arrows and the check
-          motion.py   stages over time
-study/    notation.py problem ↔ text                worked.py  the steps
-          goal.py     working backwards             files.py   saving
-ui/       layout.py   where things go               picture.py, free_body.py  drawing
-          main_window.py and the panels around it
+domain/    what a problem is, and changing it one piece at a time
+solver/    rest or motion, forces, stages over time
+study/     reading, writing, solving step by step, marking, practice
+drawing/   pictures and free-body diagrams as SVG, for every interface
+api.py     all of the above as plain dictionaries, for the web page
+ui/        the desktop app (PySide6)
+web/       the web app: the same Python runs in the browser with Pyodide
 ```
 
-Everything outside `ui/` works without Qt. A problem never changes: each edit makes a new one, so undo is a list of problems, and a saved file is just the problem's text.
+Everything except `ui/` and `app.py` uses only the standard library. A case never changes: each edit makes a new one.
+
+## Approaches considered
+
+| Choice | Why |
+|---|---|
+| Python in the browser (Pyodide) instead of a second engine in JavaScript | One engine, one set of tests. The cost is a first download of a few megabytes, kept for later visits |
+| Rules instead of a language model for reading questions | Works offline, is free, sends nothing away, and can say exactly what it did not understand. It reads fewer questions than a language model would |
+| Special situations with their own few numbers instead of one general solver | Each has the working a teacher would write; a general solver would only give numbers |

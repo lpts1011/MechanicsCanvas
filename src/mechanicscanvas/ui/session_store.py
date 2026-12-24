@@ -1,6 +1,6 @@
-"""Recent files and the autosave copy that rescues unsaved work (no Qt dependency).
+"""Recent files, a few settings, and the autosave copy that rescues unsaved work (no Qt).
 
-Everything lives in one folder: ``state.json`` (the recent files and what the
+Everything lives in one folder: ``state.json`` (the recent files, the settings and what the
 autosave belongs to) and ``autosave.mechanicscanvas`` (the unsaved problem). A
 store made without a folder keeps its list in memory and never writes, which is
 what tests and throwaway windows use. A second copy of the app running at the
@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mechanicscanvas.domain.problem import Problem
 from mechanicscanvas.study.files import save_problem
+from mechanicscanvas.study.notation import Case
 
 MAX_RECENT = 8
 AUTOSAVE_NAME = "autosave.mechanicscanvas"
@@ -38,6 +38,7 @@ class SessionStore:
         self.directory = directory
         self.autosave_enabled = autosave
         self._recent: list[Path] = []
+        self._settings: dict[str, int] = {}
         self._autosave_source: Path | None = None
         self._autosave_name = "Untitled"
         self._load()
@@ -56,6 +57,11 @@ class SessionStore:
         recent = data.get("recent", [])
         if isinstance(recent, list):
             self._recent = [Path(item) for item in recent if isinstance(item, str)][:MAX_RECENT]
+        settings = data.get("settings", {})
+        if isinstance(settings, dict):
+            self._settings = {
+                name: value for name, value in settings.items() if isinstance(value, int)
+            }
         source = data.get("autosave_source")
         self._autosave_source = Path(source) if isinstance(source, str) else None
         name = data.get("autosave_name")
@@ -66,6 +72,7 @@ class SessionStore:
             return
         data = {
             "recent": [str(path) for path in self._recent],
+            "settings": self._settings,
             "autosave_source": None
             if self._autosave_source is None
             else str(self._autosave_source),
@@ -80,6 +87,15 @@ class SessionStore:
             os.replace(temporary, target)
         except OSError:
             pass  # Remembering recent files is a convenience; never fail an edit over it.
+
+    # ----- Settings -----------------------------------------------------------------
+
+    def setting(self, name: str, usual: int) -> int:
+        return self._settings.get(name, usual)
+
+    def set_setting(self, name: str, value: int) -> None:
+        self._settings[name] = value
+        self._save()
 
     # ----- Recent files -------------------------------------------------------------
 
@@ -104,14 +120,21 @@ class SessionStore:
             return None
         return self.directory / AUTOSAVE_NAME
 
-    def write_autosave(self, problem: Problem, source: Path | None, name: str) -> bool:
+    def write_autosave(
+        self,
+        case: Case,
+        source: Path | None,
+        name: str,
+        question: str = "",
+        typed: str = "",
+    ) -> bool:
         """Keep a copy of unsaved work. Returns whether it was written."""
         path = self.autosave_path
         if path is None:
             return False
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            save_problem(path, problem)
+            save_problem(path, case, question, typed)
         except OSError:
             return False
         self._autosave_source = source

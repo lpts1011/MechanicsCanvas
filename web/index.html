@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Only this site may be contacted. WebAssembly runs the solver. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#000080">
+<title>MechanicsCanvas: force problems, step by step</title>
+<meta name="description" content="Paste a force problem and see the forces, then the working: slopes, pulleys, friction, lifts, ropes and springs. Or draw the free-body diagram yourself and have it checked.">
+<link rel="canonical" href="$base">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MechanicsCanvas">
+<meta property="og:title" content="Paste your force problem. See the forces, then the working.">
+<meta property="og:description" content="Slopes, pulleys, friction, lifts, ropes and springs, with free-body diagrams and every step.">
+<meta property="og:url" content="$base">
+<meta property="og:image" content="${base}icons/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A block on a slope joined to a hanging block, with its forces">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+$preload
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<div class="window" id="app">
+  <header class="titlebar"><img src="icons/icon-192.png" width="22" height="22" alt=""><span>MechanicsCanvas</span></header>
+  <nav class="menubar" aria-label="Main">
+    <a href="./" id="new">New problem</a>
+    <a href="problems/">Worked examples</a>
+    <button type="button" id="open-settings" aria-haspopup="dialog">Settings</button>
+    <button type="button" id="open-help" aria-haspopup="dialog">Help</button>
+  </nav>
+
+  <main id="main">
+    <div id="start">
+      <h1>Paste your force problem. See the forces, then the working.</h1>
+      <form id="ask" class="panel">
+        <label for="question">Your question</label>
+        <textarea id="question" rows="4" autocomplete="off" spellcheck="false" enterkeyhint="enter" placeholder="A 5 kg block rests on a rough slope at 30°. A light rope over a smooth pulley joins it to a 3 kg block that hangs freely. The coefficient of friction is 0.2. Find the tension in the rope."></textarea>
+        <div class="actions">
+          <button type="submit" class="button primary" id="solve" disabled>Solve it</button>
+          <button type="button" class="button" id="try-first" disabled>Let me try first</button>
+          <span class="quiet" id="engine-state">Getting ready…</span>
+        </div>
+        <noscript><p>Solving needs JavaScript. The <a href="problems/">worked examples</a> can be read without it.</p></noscript>
+      </form>
+      <div id="failure" hidden></div>
+      <section class="examples" id="examples" aria-labelledby="examples-title">
+        <h2 id="examples-title">Or start from an example</h2>
+        $cards
+      </section>
+    </div>
+    <div id="problem" hidden></div>
+  </main>
+
+  <footer class="statusbar">
+    <span>Everything runs in your browser. Nothing you type is sent anywhere.</span>
+    <span>Version $version</span>
+  </footer>
+</div>
+<div id="announce" class="sr" role="status" aria-live="polite"></div>
+<div id="sheet" class="sheet"></div>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <div class="titlebar"><h2 id="settings-title">Settings</h2></div>
+  <form method="dialog">
+    <fieldset><legend>g, the strength of gravity</legend>
+      <label><input type="radio" name="g" value="9.8"> 9.8 m/s²</label>
+      <label><input type="radio" name="g" value="9.81"> 9.81 m/s²</label>
+      <label><input type="radio" name="g" value="10"> 10 m/s²</label>
+      <p class="quiet">A value of g in the question itself is always used, and a link keeps its own.</p>
+    </fieldset>
+    <fieldset><legend>Significant figures in answers</legend>
+      <label><input type="radio" name="figures" value="2"> 2</label>
+      <label><input type="radio" name="figures" value="3"> 3</label>
+      <label><input type="radio" name="figures" value="4"> 4</label>
+    </fieldset>
+    <fieldset><legend>Letters for the forces</legend>
+      <label>Normal force <select name="normal"><option value="N">N</option><option value="R">R</option><option value="F_N">F with a small N</option></select></label>
+      <label>Weight <select name="weight"><option value="W">W</option><option value="mg">mg</option><option value="F_g">F with a small g</option></select></label>
+      <label>Friction <select name="friction"><option value="f">f</option><option value="F_f">F with a small f</option></select></label>
+    </fieldset>
+    <p class="actions"><button class="button primary">Done</button></p>
+  </form>
+</dialog>
+
+<dialog id="find" aria-labelledby="find-title">
+  <div class="titlebar"><h2 id="find-title">Find a value</h2><form method="dialog"><button class="button">Close</button></form></div>
+  <div id="find-body"></div>
+</dialog>
+
+<dialog id="help" class="wide" aria-labelledby="help-title">
+  <div class="titlebar"><h2 id="help-title">Help</h2><form method="dialog"><button class="button">Close</button></form></div>
+  <div class="dialog-body">
+    <h3>What you can ask</h3>
+    <p>Paste the question as it is printed. If it is not understood, write it in the short exact way below. Choose an example to see it solved.</p>
+    <table class="values forms"><thead><tr><th scope="col">Kind of problem</th><th scope="col">Written exactly</th></tr></thead><tbody>
+      <tr><td>One block on a floor or a slope</td><td><a href="#p=5%20kg%20on%20slope%2030%C2%B0%2C%20%CE%BC%20%3D%200.2">5 kg on slope 30°, μ = 0.2</a></td></tr>
+      <tr><td>A pull at an angle</td><td><a href="#p=12%20kg%20on%20floor%2C%20%CE%BC%20%3D%200.15%2C%20F%20%3D%2060%20N%20right%20at%2035%C2%B0%20above">12 kg on floor, μ = 0.15, F = 60 N right at 35° above</a></td></tr>
+      <tr><td>Something not known</td><td><a href="#p=25%20kg%20on%20floor%2C%20%CE%BC%20%3D%20%3F%2C%20F%20%3D%2090%20N%20right%2C%20constant%20speed%20right">25 kg on floor, μ = ?, F = 90 N right, constant speed right</a></td></tr>
+      <tr><td>Speeds, distances and times</td><td><a href="#p=1200%20kg%20on%20floor%2C%20braking%20%3D%20%3F%20N%2C%20goes%20right%20with%20u%20%3D%2024%20m%2Fs%20v%20%3D%200%20m%2Fs%20s%20%3D%2060%20m">1200 kg on floor, braking = ? N, goes right with u = 24 m/s v = 0 m/s s = 60 m</a></td></tr>
+      <tr><td>Blocks joined over a pulley</td><td><a href="#p=5%20kg%20on%20slope%2030%C2%B0%2C%20%CE%BC%20%3D%200.2%20%E2%80%94%20rope%20over%20pulley%20%E2%80%94%203%20kg%20hanging">5 kg on slope 30°, μ = 0.2 — rope over pulley — 3 kg hanging</a></td></tr>
+      <tr><td>Blocks in a row, a car and a trailer</td><td><a href="#p=6%20kg%20on%20floor%20%E2%80%94%20rope%20%E2%80%94%204%20kg%20on%20floor%2C%20F%20%3D%2030%20N%20right">6 kg on floor — rope — 4 kg on floor, F = 30 N right</a></td></tr>
+      <tr><td>Blocks that touch</td><td><a href="#p=3%20kg%20on%20floor%2C%20F%20%3D%2024%20N%20right%20%E2%80%94%20touching%20%E2%80%94%205%20kg%20on%20floor">3 kg on floor, F = 24 N right — touching — 5 kg on floor</a></td></tr>
+      <tr><td>One block on another</td><td><a href="#p=3%20kg%20on%20top%20of%205%20kg%2C%20%CE%BCs%20%3D%200.5%20between%2C%20%CE%BCk%20%3D%200.4%20between%2C%20F%20%3D%2030%20N%20on%20top">3 kg on top of 5 kg, μs = 0.5 between, μk = 0.4 between, F = 30 N on top</a></td></tr>
+      <tr><td>A person in a lift</td><td><a href="#p=70%20kg%20in%20lift%2C%20a%20%3D%201.5%20m%2Fs%C2%B2%20up">70 kg in lift, a = 1.5 m/s² up</a></td></tr>
+      <tr><td>Held by ropes at angles</td><td><a href="#p=15%20kg%20held%2C%20rope%2037%C2%B0%20left%2C%20rope%2053%C2%B0%20right">15 kg held, rope 37° left, rope 53° right</a></td></tr>
+      <tr><td>Pressed against a wall</td><td><a href="#p=1.5%20kg%20on%20wall%2C%20%CE%BC%20%3D%200.4%2C%20F%20%3D%20%3F%20N%20into%2C%20at%20rest">1.5 kg on wall, μ = 0.4, F = ? N into, at rest</a></td></tr>
+      <tr><td>A spring</td><td><a href="#p=ceiling%20%E2%80%94%20spring%20k%20%3D%20200%20N%2Fm%20%E2%80%94%203%20kg%20hanging">ceiling — spring k = 200 N/m — 3 kg hanging</a></td></tr>
+      <tr><td>Letters instead of numbers</td><td><a href="#p=m%E2%82%81%20hanging%20%E2%80%94%20rope%20over%20pulley%20%E2%80%94%20m%E2%82%82%20hanging">m₁ hanging — rope over pulley — m₂ hanging</a></td></tr>
+    </tbody></table>
+    <h3>How to write it exactly</h3>
+    <ul>
+      <li>List the things in the row from left to right, with <kbd>--</kbd> between them.</li>
+      <li>Put a comma between what you say about one thing. Start each block with its mass.</li>
+      <li>Put a semicolon before what belongs to the whole problem: <kbd>; after 3 s</kbd>, <kbd>; g = 10</kbd>, <kbd>; find a T</kbd>.</li>
+      <li>Write <kbd>?</kbd> for one value that is not known. <kbd>mu</kbd> works for μ and <kbd>deg</kbd> for °.</li>
+    </ul>
+    <h3>What it cannot do</h3>
+    <p>Ropes and pulleys have no mass, and pulleys turn without friction. Blocks slide but never tip or roll. There are no collisions, circular motion, or springs between two blocks. Wordy questions are sometimes misread, so compare “I read this as” with your question.</p>
+    <h3>How answers are checked</h3>
+    <p>Before an answer is shown, the forces on every body are added up and compared with its m a. If they do not agree, you see a message and no answer. This checks the working, not whether the question was read correctly.</p>
+    <h3>Privacy</h3>
+    <p>Everything runs in your browser. Nothing you type is sent anywhere. A link you copy contains the problem itself, so whoever opens it can read it.</p>
+  </div>
+</dialog>
+</body>
+</html>

@@ -10,7 +10,7 @@ from mechanicscanvas.domain.problem import direction_name
 from mechanicscanvas.formatting import quantity
 from mechanicscanvas.solver.motion import Motion
 
-from .theme import FONT, GRID, MOTION, SURFACE, TEXT
+from .theme import GRID, MOTION, SURFACE, TEXT
 
 _POINTS = 600
 _SPEED = "#0000c0"
@@ -27,7 +27,7 @@ class GraphView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         self.caption = QLabel()
-        self.caption.setObjectName("muted")
+        self.caption.setObjectName("reading")
         self.caption.setWordWrap(True)
         layout.addWidget(self.caption)
         row = QHBoxLayout()
@@ -60,15 +60,14 @@ class GraphView(QWidget):
             self.plots.append(plot)
             self.curves.append(curve)
             self.cursors.append(cursor)
-        self.caption.setStyleSheet(f'font-family:"{FONT}"')
 
-    def show_motion(self, motion: Motion | None, block: int) -> None:
+    def show_motion(self, motion: Motion | None, block: int, why_not: str = "") -> None:
         self.motion = motion
         for plot in self.plots:
             plot.setVisible(motion is not None and motion.moves)
         if motion is None or not motion.moves:
             self.caption.setText(
-                "Nothing moves, so there is nothing to plot." if motion is not None else ""
+                why_not or ("Nothing moves, so there is nothing to plot." if motion else "")
             )
             return
         times = [motion.duration * n / _POINTS for n in range(_POINTS + 1)]

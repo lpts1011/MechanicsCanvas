@@ -12,12 +12,18 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from mechanicscanvas.domain.problem import Problem, start_velocity
+from mechanicscanvas.domain.problem import (
+    After,
+    Problem,
+    forward_sign,
+    start_direction,
+    start_velocity,
+)
 
-from .chain import Chain
+from .chain import ROPE, TOUCH
 from .forces import Analysis, analyse, build_chain
 
-MAX_STAGES = 60
+MAX_STAGES = 400
 #: How far things travel in the time shown, when nothing else sets it (metres).
 _TRAVEL = 2.0
 _FOREVER = 1e6
@@ -110,6 +116,9 @@ class Motion:
         states = [line.at(time - stage.start) for line in stage.lines]
         position = tuple(state[0] for state in states)
         analysis = stage.analysis
+        states = [
+            (x, _still(v, line), a) for (x, v, a), line in zip(states, stage.lines, strict=True)
+        ]
         if any(line.omega for line in stage.lines):
             # The spring's pull changes all the time, so its arrows do too.
             analysis = _forces_during(self.problem, stage, position)
@@ -119,6 +128,29 @@ class Motion:
             tuple(state[1] for state in states),
             tuple(state[2] for state in states),
             analysis,
+        )
+
+    def when_as_fast(self, speed: float) -> float | None:
+        """The first moment any block has this speed."""
+        for stage in self.stages:
+            end = min(stage.end, stage.start + _FOREVER)
+            for line in stage.lines:
+                if line.omega or not line.acceleration:
+                    continue
+                for wanted in (speed, -speed):
+                    time = (wanted - line.velocity) / line.acceleration
+                    if 0 <= time <= end - stage.start:
+                        return stage.start + time
+        return None
+
+    def when(self, after: After) -> float | None:
+        """The moment a question asks about."""
+        if after.unit == "s":
+            return after.amount
+        return (
+            self.when_travelled(after.amount)
+            if after.unit == "m"
+            else self.when_as_fast(after.amount)
         )
 
     def when_travelled(self, distance: float) -> float | None:
@@ -140,6 +172,12 @@ class Motion:
             if best < math.inf:
                 return stage.start + best
         return None
+
+
+def _still(velocity: float, line: Line) -> float:
+    """A turning point is a stop, not 1e-17 m/s of rounding."""
+    fastest = abs(line.velocity) + abs(line.acceleration) * (1 / line.omega if line.omega else 1.0)
+    return 0.0 if abs(velocity) < 1e-9 * fastest else velocity
 
 
 def _crossing(value: Callable[[float], float], low: float, high: float) -> float:
@@ -169,6 +207,7 @@ def _forces_during(problem: Problem, stage: Stage, position: tuple[float, ...]) 
         stretch=_stretch(problem, position),
         moving=outcome.direction,
         loose=frozenset(link for link in range(1, len(position)) if not outcome.tight[link]),
+        landed=stage.analysis.landed,
     )
 
 
@@ -192,7 +231,7 @@ def _lines(
 
 
 def _rope_event(problem: Problem, stage: Stage, end: float) -> tuple[float, str]:
-    """The first time before ``end`` when a tight rope goes slack or a slack one pulls tight."""
+    """The first time before ``end`` when a tight link lets go or a loose one meets again."""
     outcome = stage.analysis.outcome
     count = len(stage.lines)
     span = min(end, 1e4)
@@ -200,19 +239,20 @@ def _rope_event(problem: Problem, stage: Stage, end: float) -> tuple[float, str]
     def gap(link: int, time: float) -> float:
         behind = stage.lines[link - 1].at(time)[0] if link else 0.0
         ahead = stage.lines[link].at(time)[0] if link < count else 0.0
-        return ahead - behind  # more than 0: the rope would have to stretch
+        # More than 0: the rope would have to stretch, or the blocks would overlap.
+        return behind - ahead if stage.analysis.chain.tie(link) == TOUCH else ahead - behind
 
     def push(link: int, time: float) -> float:
-        """How hard the rope after block ``link - 1`` would have to push."""
+        """How hard the link after block ``link - 1`` would have to do what it cannot."""
         run = outcome.run_of(link - 1)
         position = tuple(line.at(time)[0] for line in stage.lines)
-        chain = _chain_at(problem, position)
+        chain = build_chain(problem, _stretch(problem, position), stage.analysis.landed)
         acceleration = stage.lines[run.first].at(time)[2]
         pull = sum(
             chain.mass[i] * acceleration - chain.drive[i] + run.direction * chain.drag[i]
             for i in range(run.first, link)
         )
-        return -pull - chain.tolerance * 10
+        return (pull if chain.tie(link) == TOUCH else -pull) - chain.tolerance * 10
 
     found = (math.inf, "")
     checks: list[tuple[str, Callable[[float], float]]] = []
@@ -223,7 +263,11 @@ def _rope_event(problem: Problem, stage: Stage, end: float) -> tuple[float, str]
             continue
         if not outcome.tight[link]:
             checks.append(("tight", lambda time, link=link: gap(link, time) - 1e-9))  # type: ignore[misc]
-        elif not at_wall and any(line.omega for line in stage.lines):
+        elif (
+            not at_wall
+            and stage.lines[link].omega
+            and stage.analysis.chain.tie(link) in (ROPE, TOUCH)
+        ):
             checks.append(("slack", lambda time, link=link: push(link, time)))  # type: ignore[misc]
     for kind, value in checks:
         low = span * 1e-7
@@ -242,8 +286,30 @@ def _rope_event(problem: Problem, stage: Stage, end: float) -> tuple[float, str]
     return found
 
 
-def _chain_at(problem: Problem, position: tuple[float, ...]) -> Chain:
-    return build_chain(problem, _stretch(problem, position))
+def _landing(problem: Problem, stage: Stage, end: float) -> float:
+    """When the block that has ground below it gets there."""
+    if problem.ground is None or problem.ground[0] in stage.analysis.landed:
+        return math.inf
+    index, height = problem.ground
+    line = stage.lines[index]
+    down = forward_sign(problem, index, "down")
+    if not (line.velocity or line.acceleration):
+        return math.inf
+    span = min(end, _FOREVER)
+
+    def below(time: float) -> float:
+        return down * line.at(time)[0] - float(height)
+
+    return _crossing(below, 0.0, span) if below(span) >= 0 else math.inf
+
+
+_ENDINGS = {
+    "tight": "A slack rope pulls tight here with a jerk. This app does not work out jerks, "
+    "so it stops at this moment.",
+    "touch": "The blocks bump into each other here. This app does not work out collisions, "
+    "so it stops at this moment.",
+    "stages": "The motion has too many separate stages to follow any further.",
+}
 
 
 def simulate(problem: Problem) -> Motion:
@@ -252,10 +318,15 @@ def simulate(problem: Problem) -> Motion:
     position = (0.0,) * count
     velocity = (start_velocity(problem),) * count
     loose: frozenset[int] = frozenset()
+    landed: frozenset[int] = frozenset()
     time = 0.0
     stages: list[Stage] = []
     ending = ""
     first = analyse(problem)
+    if start_direction(problem) and not any(velocity):
+        # "At constant speed", with no speed given: the forces are known, the motion is not.
+        still = tuple(Line(0.0, 0.0, 0.0) for _ in range(count))
+        return Motion(problem, (Stage(0.0, math.inf, first, still),), 1.0)
     limit = _limit(problem, first)
     while True:
         analysis = analyse(
@@ -263,21 +334,27 @@ def simulate(problem: Problem) -> Motion:
             stretch=_stretch(problem, position),
             moving=[(v > 0) - (v < 0) for v in velocity],
             loose=loose,
+            landed=landed,
         )
         lines = _lines(problem, analysis, position, velocity)
         stops = min(line.stops() for line in lines)
         stage = Stage(time, math.inf, analysis, lines)
-        changes, kind = _rope_event(problem, stage, stops)
-        lasts = min(stops, changes)
-        stages.append(replace(stage, end=time + lasts))
+        lands = _landing(problem, stage, stops)
+        changes, kind = _rope_event(problem, stage, min(stops, lands))
+        lasts = min(stops, changes, lands)
+        if lasts > 0:
+            stages.append(replace(stage, end=time + lasts))
         if math.isinf(lasts):
             break
         time += lasts
-        if changes < stops and kind == "tight":
-            ending = (
-                "A slack rope pulls tight here with a jerk. This app does not work out jerks, "
-                "so it stops at this moment."
+        if changes < min(stops, lands) and kind == "tight":
+            touching = any(
+                joint == "touch" and not tight
+                for joint, tight in zip(
+                    problem.joints, analysis.outcome.tight[1:count], strict=True
+                )
             )
+            ending = _ENDINGS["touch" if touching else "tight"]
             break
         states = [line.at(lasts) for line in lines]
         position = tuple(state[0] for state in states)
@@ -285,10 +362,22 @@ def simulate(problem: Problem) -> Motion:
             0.0 if math.isclose(line.stops(), lasts, rel_tol=1e-9) else state[1]
             for line, state in zip(lines, states, strict=True)
         )
+        if lands <= min(stops, changes):
+            assert problem.ground is not None
+            index = problem.ground[0]
+            landed = landed | {index}
+            velocity = tuple(0.0 if n == index else v for n, v in enumerate(velocity))
         loose = frozenset(
-            link for link in range(1, count) if position[link - 1] - position[link] > 1e-9
+            link
+            for link in range(1, count)
+            if (position[link - 1] - position[link])
+            * (-1 if problem.joints[link - 1] == "touch" else 1)
+            > 1e-9
         )
-        if time > limit or len(stages) >= MAX_STAGES:
+        if time > limit:
+            break
+        if len(stages) >= MAX_STAGES:
+            ending = _ENDINGS["stages"]
             break
     motion = Motion(problem, tuple(stages), 1.0, ending)
     return replace(motion, duration=_duration(motion, limit))
@@ -313,7 +402,7 @@ def _duration(motion: Motion, limit: float) -> float:
     if motion.ending:
         return last.end
     if after is not None:
-        when = after.amount if after.unit == "s" else motion.when_travelled(after.amount)
+        when = motion.when(after)
         if when:
             return when
     if not motion.moves:

@@ -12,11 +12,11 @@ from mechanicscanvas import __version__
 
 _STYLE = """
 <style>
-  body { color: #000000; line-height: 1.45; }
+  body { color: #000000; line-height: 1.45; font-family: Arial, Helvetica, sans-serif; }
   h2 { margin: 4px 0 8px 0; }
   h3 { margin: 16px 0 6px 0; color: #000080; }
   li { margin-bottom: 5px; }
-  code { background: #e0e0e0; padding: 1px 4px; }
+  code { background: #e0e0e0; padding: 1px 4px; font-family: "Courier New"; }
   td { padding: 4px 14px 4px 0; vertical-align: top; }
   .muted { color: #404040; }
 </style>
@@ -27,24 +27,38 @@ QUICK_START_HTML = (
     + """
 <h2>Solve a problem</h2>
 <ol>
-  <li><b>Type it</b> in the box above the picture and press Enter:
-  <code>5 kg on slope 30°, μ = 0.2 -- rope over pulley -- 3 kg hanging</code>.
-  Dashes separate the things in the row, from left to right; commas separate what you say
-  about one of them.</li>
-  <li><b>Read the steps.</b> They first ask whether anything moves at all, and only then
-  use F = ma. Click a step's title to outline its blocks.</li>
-  <li><b>Look at the forces.</b> The picture shows every force. The <b>Free bodies</b> tab
-  shows each block on its own, with the forces drawn to one scale.</li>
-  <li><b>Work backwards</b> with <b>Find value…</b>: which mass, slope or friction keeps
-  everything still, or gives the acceleration or tension you want.</li>
+  <li><b>Paste your question</b> into the box at the top and press Enter, or write it in the
+  short form: <code>5 kg on slope 30°, μ = 0.2 -- rope over pulley -- 3 kg hanging</code>.
+  Shift+Enter starts a new line.</li>
+  <li><b>Check how it was read.</b> Under the box, <b>Read as</b> shows the question in the short
+  form, with anything that had to be assumed. If the question has parts, (a), (b) and so on
+  become buttons. If something was misread, click <b>Edit short form</b> and correct it.</li>
+  <li><b>Read the steps.</b> Click a step's title to outline its blocks in the picture.</li>
+  <li><b>Look at the forces.</b> The <b>Free bodies</b> tab shows each block on its own, with
+  the forces drawn to one scale.</li>
 </ol>
 
-<h3>What you can type</h3>
+<h2>Learn from it</h2>
+<ul>
+  <li><b>Show steps one at a time</b> hides the answers and closes every step. Try the problem
+  on paper, and open a step only when you are stuck: each has a hint first.</li>
+  <li><b>Your answer</b>: type the value you found and click <b>Check</b>.</li>
+  <li><b>Another one like this</b> gives you the same kind of problem with other numbers.</li>
+  <li><b>Find value…</b> works backwards: which mass, slope or friction keeps everything still,
+  or gives the acceleration or tension you want?</li>
+</ul>
+
+<h3>The short form</h3>
+<p>Dashes separate the things in the row, from left to right. Commas separate what you say about
+one of them. Type a dash as <code>--</code>.</p>
 <table>
   <tr><td><code>5 kg on floor</code></td><td>on the floor or a table</td></tr>
   <tr><td><code>5 kg on slope 30°</code></td><td>incline, ramp and plane work too</td></tr>
   <tr><td><code>5 kg hanging</code></td><td>in the air, on a rope or a spring</td></tr>
-  <tr><td><code>-- rope --</code></td><td>joins two blocks on the same surface</td></tr>
+  <tr><td><code>1.5 kg on wall, μ = 0.4, F = 40 N into</code></td><td>pressed against a
+  wall</td></tr>
+  <tr><td><code>-- rope --</code></td><td>joins two blocks on the same surface;
+  <code>-- rod --</code> and <code>-- touching --</code> too</td></tr>
   <tr><td><code>-- rope over pulley --</code></td><td>joins two blocks round a corner</td></tr>
   <tr><td><code>wall -- rope -- …</code></td><td>ties the end of the row to a wall or
   <code>ceiling</code></td></tr>
@@ -52,15 +66,33 @@ QUICK_START_HTML = (
   <code>compressed 5 cm</code>; leave the length out to find it</td></tr>
   <tr><td><code>μ = 0.2</code></td><td>or <code>μs = 0.3, μk = 0.2</code>; you can write
   <code>mu</code></td></tr>
-  <tr><td><code>F = 20 N right at 30°</code></td><td>left, up, down and
+  <tr><td><code>F = 20 N right at 30° above</code></td><td>left, up, down and
   <code>horizontal</code> (into a slope) too; <code>below</code> presses into the
   surface</td></tr>
+  <tr><td><code>resistance = 300 N</code></td><td>always against the motion;
+  <code>braking</code> too</td></tr>
   <tr><td><code>v = 3 m/s up</code></td><td>already moving at the start</td></tr>
+  <tr><td><code>μ = ?, constant speed right</code></td><td>one value can be <code>?</code>, if
+  you say how it moves: also <code>at rest</code>, <code>about to slip down</code> or
+  <code>a = 2 m/s² up</code></td></tr>
+  <tr><td><code>m on slope θ, μ = μ</code></td><td>letters give a formula</td></tr>
   <tr><td><code>; after 3 s</code></td><td>or <code>; after 2 m</code>: speed and distance at
   that moment</td></tr>
   <tr><td><code>; g = 10</code></td><td>9.8 m/s² unless you say so</td></tr>
-  <tr><td><code>m1 = 5 kg on floor</code></td><td>gives a block its own name</td></tr>
 </table>
+
+<h3>Problems that are not a row of blocks</h3>
+<table>
+  <tr><td><code>70 kg in lift, a = 1.5 m/s² up</code></td><td>a lift</td></tr>
+  <tr><td><code>15 kg held, rope 37° left, rope 53° right</code></td><td>ropes that meet at a
+  point</td></tr>
+  <tr><td><code>3 kg on top of 5 kg, μ = 0.4 between, F = 30 N on top</code></td><td>one block on
+  another</td></tr>
+  <tr><td><code>box on lorry, μ = 0.35</code></td><td>something carried along</td></tr>
+  <tr><td><code>6 kg on movable pulley -- rope over pulley -- 4 kg on floor</code></td><td>a
+  movable pulley</td></tr>
+</table>
+<p>Change these in their text: the buttons on the left are for blocks in a row.</p>
 
 <h2>Build a problem by hand</h2>
 <ul>
@@ -81,12 +113,14 @@ QUICK_START_HTML = (
   <li><b>A dashed rope</b> is slack: it would have to push, which a rope cannot do.</li>
   <li><b>Play</b> and the slider at the top show the motion. The picture has no scale, so
   the furthest distance always fills the space. The numbers are exact.</li>
+  <li><b>A pale picture</b> means that you changed the text: press Enter to solve it.</li>
 </ul>
+<p>Is the text too small? Choose <b>View &gt; Text Size</b>.</p>
 
 <h3>What it does not do</h3>
-<p>Ropes and pulleys have no mass, pulleys have no friction, and there is no air. Blocks slide
-but do not turn or tip over. There are no collisions, no movable pulleys, no blocks on top of
-each other and no springs between two blocks.</p>
+<p>Ropes and pulleys have no mass and pulleys have no friction. Blocks slide but do not turn or
+tip over. There are no collisions and no springs between two blocks. It cannot understand every
+question, so always compare <b>Read as</b> with your own.</p>
 """
 )
 
@@ -126,10 +160,8 @@ ABOUT_HTML = (
     _STYLE
     + f"""
 <h2>MechanicsCanvas {escape(__version__)}</h2>
-<p>Type or build a force problem and get its free-body diagrams and the answer with its
-working: blocks, slopes, ropes, pulleys, springs and friction.</p>
-<p class="muted">Before an answer is shown, the forces drawn on every block are added up again
-and compared with its mass times its acceleration.</p>
+<p>Paste, type or build a force problem and get its free-body diagrams and the answer with its
+working: blocks, slopes, ropes, pulleys, springs, lifts and friction.</p>
 <p>Released under the MIT License. A companion to CircuitCanvas and Integral Calculator.</p>
 """
 )
@@ -144,6 +176,7 @@ class HelpDialog(QDialog):
         self.resize(640, 640)
         layout = QVBoxLayout(self)
         self.browser = QTextBrowser()
+        self.browser.setObjectName("paneText")
         self.browser.setOpenExternalLinks(True)
         self.browser.setHtml(html)
         layout.addWidget(self.browser)

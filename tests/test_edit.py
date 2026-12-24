@@ -36,6 +36,31 @@ def test_a_table_gets_a_second_hanging_block_at_its_other_end() -> None:
     assert index in (0, 3)
 
 
+@pytest.mark.parametrize(
+    ("text", "place", "index"),
+    [
+        ("2 kg on floor, F = 10 N right", Place.FLOOR, 0),
+        ("2 kg on floor, F = 10 N left", Place.FLOOR, 1),
+        ("2 kg on floor, F = 10 N right", Place.HANGING, 0),
+        ("2 kg on slope 30°, F = 30 N up", Place.SLOPE, 0),
+        ("2 kg on slope 30°, F = 30 N horizontal", Place.SLOPE, 0),
+        # The other end is taken, or there is no pull.
+        ("wall — rope — 2 kg on floor, F = 10 N right", Place.FLOOR, 1),
+        ("2 kg on floor, F = 10 N up", Place.FLOOR, 1),
+    ],
+)
+def test_a_new_block_goes_behind_the_pull(text: str, place: Place, index: int) -> None:
+    assert add_block(parse_problem(text), place)[1] == index
+
+
+def test_a_seventh_block_is_refused_for_the_right_reason() -> None:
+    problem = parse_problem("2 kg on floor, F = 10 N right")
+    for _ in range(5):
+        problem, _ = add_block(problem, Place.FLOOR)
+    with pytest.raises(ProblemError, match="6 blocks is the most"):
+        add_block(problem, Place.FLOOR)
+
+
 def test_removing_the_middle_joins_its_neighbours() -> None:
     problem = parse_problem(
         "3 kg hanging — rope over pulley — 4 kg on floor — rope over pulley — 5 kg hanging"

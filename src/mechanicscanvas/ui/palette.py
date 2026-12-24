@@ -34,6 +34,7 @@ class PartPalette(QWidget):
         title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(title)
         self.buttons: dict[str, QToolButton] = {}
+        self._tips = {name: tip for name, _, tip in _PARTS}
         for name, label, tip in _PARTS:
             button = QToolButton()
             button.setObjectName("paletteButton")
@@ -47,9 +48,16 @@ class PartPalette(QWidget):
             button.clicked.connect(lambda _checked=False, part=name: self.part_clicked.emit(part))
             layout.addWidget(button)
             self.buttons[name] = button
-        hint = QLabel("Click a block to change it")
+        self.hint = hint = QLabel("Click a block to change it")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         hint.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(hint)
         layout.addStretch()
+
+    def set_usable(self, reason: str = "") -> None:
+        """Switch the buttons on, or off with the reason as their tooltip."""
+        for name, button in self.buttons.items():
+            button.setEnabled(not reason)
+            button.setToolTip(reason or self._tips[name])
+        self.hint.setVisible(not reason)

@@ -54,6 +54,10 @@ def random_problem(rng: random.Random, *, ties: bool = True) -> Problem:
             tie = rng.choice([Tie(), Tie(200.0), Tie(150.0, 0.1), Tie(150.0, -0.05)])
             start, end = (tie, None) if rng.random() < 0.5 else (None, tie)
         try:
-            return check(Problem(tuple(blocks), tuple(pulleys), start, end))
+            return check(
+                Problem(
+                    tuple(blocks), tuple("pulley" if p else "rope" for p in pulleys), start, end
+                )
+            )
         except ProblemError:
             continue

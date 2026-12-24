@@ -5,7 +5,16 @@ The Windows 95 look of CircuitCanvas and Integral Calculator, so the three apps 
 
 from __future__ import annotations
 
+from mechanicscanvas.drawing.canvas import FORCE_COLOURS as FORCE_COLOURS
+
+#: The frame of the window: menus, buttons, labels.
 FONT = "Courier New"
+#: Anything that is read as text: the question, the working, the answers.
+READING_FAMILIES = ("Arial", "Helvetica", "Liberation Sans")
+READING_FONT = 'Arial, Helvetica, "Liberation Sans", sans-serif'
+#: Names and pixel sizes for View > Text Size.
+TEXT_SIZES = (("Small", 12), ("Normal", 14), ("Large", 17), ("Very Large", 21))
+READING_SIZE = 14
 WINDOW = "#c0c0c0"
 SURFACE = "#ffffff"
 SURFACE_MUTED = "#e0e0e0"
@@ -16,35 +25,14 @@ BORDER = "#808080"
 GRID = "#e4e4e4"
 ACCENT = "#000080"
 ACCENT_DARK = "#000080"
-ACCENT_SOFT = "#d8d8f0"
 BUTTON = "#c0c0c0"
 
 DANGER = "#a00000"
-DANGER_BG = "#ffe8e8"
 SUCCESS_BG = "#e4f4e0"
 WARNING_TEXT = "#703000"
 WARNING_BG = "#ffffe1"
-INFO_TEXT = "#000080"
 INFO_BG = "#e4e8ff"
-INFO_BORDER = "#808080"
 
-#: One colour per kind of force, the same in the picture, the diagrams and the tables.
-FORCE_COLOURS = {
-    "weight": "#006000",
-    "normal": "#0000c0",
-    "friction": "#c00000",
-    "tension": "#8a5a00",
-    "spring": "#006a6a",
-    "applied": "#900090",
-}
-FORCE_NAMES = {
-    "weight": "Weight",
-    "normal": "Normal force",
-    "friction": "Friction",
-    "tension": "Tension",
-    "spring": "Spring force",
-    "applied": "Applied force",
-}
 MOTION = "#c04000"
 
 # Light falls from the top left: top, right, bottom, left.
@@ -59,7 +47,10 @@ QMainWindow, QDialog, QMenuBar, QStatusBar, #rail {{
 }}
 QLabel {{ background: transparent; }}
 QLabel#sectionTitle {{ font-weight: bold; }}
-QLabel#muted {{ color: {TEXT_SECONDARY}; }}
+QLabel#veilText {{
+    background: {WARNING_BG}; color: {TEXT}; border: 1px solid {TEXT}; padding: 8px 14px;
+    font-weight: bold;
+}}
 QLabel#hint {{ color: {TEXT_MUTED}; font-size: 12px; }}
 QLabel#errorText {{ color: {DANGER}; font-weight: bold; }}
 QToolTip {{
@@ -159,6 +150,12 @@ QLabel#paneTitle {{
     background: {ACCENT}; color: white; font-weight: bold; padding: 3px 7px; border: 0;
 }}
 QTextBrowser#paneText {{ border: 0; padding: 0; }}
+QTextBrowser#answerText {{ border: 0; padding: 0; background: transparent; }}
+QFrame#answerBox {{
+    background: {SUCCESS_BG}; border: 2px solid; border-color: {_SUNKEN};
+}}
+QFrame#answerBox[kind="hidden"] {{ background: {INFO_BG}; }}
+QFrame#answerBox[kind="problem"] {{ background: {WARNING_BG}; }}
 QFrame#card {{
     background: {SURFACE}; border: 2px solid; border-color: {_SUNKEN};
 }}
@@ -169,3 +166,12 @@ QFrame#statusCard[kind="info"] {{ background: {INFO_BG}; }}
 QFrame#banner[kind="problem"] {{ background: {WARNING_BG}; border: 1px solid {TEXT}; }}
 QFrame#banner[kind="info"] {{ background: {INFO_BG}; border: 1px solid {TEXT}; }}
 """
+
+
+def reading_style(size: int) -> str:
+    """The style sheet for text that is read, at the size chosen in the View menu."""
+    names = (
+        "QPlainTextEdit#problemEdit, QTextBrowser#paneText, QTextBrowser#answerText, "
+        "QLabel#reading, QLabel#errorText, QLineEdit#answerEdit"
+    )
+    return f"{names} {{ font-family: {READING_FONT}; font-size: {size}px; }}"

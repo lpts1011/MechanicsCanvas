@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -9,6 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QCloseEvent,
     QGuiApplication,
     QKeySequence,
@@ -16,11 +19,18 @@ from PySide6.QtGui import (
     QShowEvent,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
+    QAbstractSpinBox,
+    QApplication,
+    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QSplitter,
@@ -33,36 +43,81 @@ from PySide6.QtWidgets import (
 )
 
 from mechanicscanvas.domain import edit
-from mechanicscanvas.domain.problem import Force, Place, Problem, ProblemError, Tie, check
+from mechanicscanvas.domain.problem import (
+    Force,
+    Place,
+    Problem,
+    ProblemError,
+    Tie,
+    start_direction,
+)
+from mechanicscanvas.domain.special import Knot
+from mechanicscanvas.drawing.picture import Picture
 from mechanicscanvas.examples import EXAMPLES, Example
-from mechanicscanvas.study.files import SUFFIX, ProblemFileError, load_problem, save_problem
-from mechanicscanvas.study.notation import parse_problem, write_problem
-from mechanicscanvas.study.worked import WorkedSolution, solve_by_hand
+from mechanicscanvas.formatting import plain
+from mechanicscanvas.solver.motion import Moment, Motion
+from mechanicscanvas.study.describe import describe
+from mechanicscanvas.study.files import SUFFIX, ProblemFileError, load_saved, save_problem
+from mechanicscanvas.study.notation import EXAMPLE, Case, parse, write
+from mechanicscanvas.study.practice import another
+from mechanicscanvas.study.solution import Body, Solution
+from mechanicscanvas.study.worked import solve
 
+from .answer_box import AnswerBox
+from .changes import USUAL_WAY, filled_in, still_asked
 from .details_panel import DetailsPanel
+from .entry import Entry, read_entry, saved_entry
 from .free_body import FreeBodyPanel
 from .goal_dialog import GoalDialog
 from .graphs import GraphView, moment_text
 from .help import ABOUT_HTML, QUICK_START_HTML, HelpDialog, shortcuts_html
 from .icons import icon
 from .palette import PartPalette
-from .picture import PictureScene
 from .picture_view import PictureView
 from .playback import PlaybackController
 from .problem_bar import ProblemBar
 from .report import export_pdf, export_png
+from .rich_text import formula
 from .session_store import Recovery, SessionStore
 from .solution_html import solution_text
 from .steps_view import StepsView
+from .theme import READING_SIZE, TEXT_SIZES, reading_style
 from .time_bar import SAMPLES, TimeBar
+from .veil import Veiled
 
 _FILTER = f"MechanicsCanvas problems (*{SUFFIX});;All files (*)"
 _FRICTION = 0.2
 _SPRING = Tie(200.0, 0.1)
+_NEW = "2 kg on floor, F = 10 N right"
+_SPECIAL = "This only works for blocks in a row. Change this problem in its text."
+_IN_LETTERS = "This needs numbers, and this problem is in letters."
+
+
+def _outline_only(case: Case) -> Solution | None:
+    """Enough of a solution to draw a row of blocks that has none, without any forces."""
+    if not isinstance(case, Problem) or case.unknown is not None:
+        return None
+    bodies = tuple(Body(block.name, "", (), None) for block in case.blocks)
+    return Solution(case, case, "", (), (), bodies)
+
+
+def _why_no_motion(solution: Solution) -> tuple[str, str]:
+    """Why there is nothing to play: for the time bar, and as a sentence for the graphs."""
+    case = solution.case
+    if not isinstance(case, (Problem, Knot)):
+        why = "This kind of problem is not animated"
+        return why, f"{why}, so there is nothing to plot."
+    if isinstance(case, Problem) and start_direction(case):
+        return "No speed is given", "No speed is given, so there is nothing to plot."
+    return "Nothing moves", "Nothing moves here, so there is nothing to plot."
+
+
+def _reason(error: OSError) -> str:
+    return error.strerror or str(error)
 
 
 class MainWindow(QMainWindow):
-    """Picture in the middle, parts on the left, details on the right, steps below."""
+    """The question at the top, the picture under it, and the working below that."""
 
     #: How often unsaved work is copied to the autosave file.
     AUTOSAVE_MS = 30_000
@@ -75,23 +130,30 @@ class MainWindow(QMainWindow):
         self._recovered = False
         self.setMinimumSize(1000, 640)
         self._fit_to_screen(1440, 920)
-        self.problem: Problem = parse_problem(EXAMPLES[0].text)
-        self.solution: WorkedSolution | None = None
-        self._undo: list[Problem] = []
-        self._redo: list[Problem] = []
-        self._saved: Problem = self.problem
+        self.entry = read_entry(EXAMPLE)
+        self.solution: Solution | None = None
+        self._trouble = ""
+        #: What the picture was made from, and the picture.
+        self._drawn: Solution | None = None
+        self._picture: Picture | None = None
+        #: The motion that the slider and the graphs show, if any.
+        self._timeline: Motion | None = None
+        self._undo: list[Entry] = []
+        self._redo: list[Entry] = []
+        #: The problem and its words, as they were last saved or opened.
+        self._saved = (self.entry.case, self.entry.words)
         self._current_path: Path | None = None
         self._untitled_name = "Untitled"
         self._help_dialog: HelpDialog | None = None
         self._goal_dialog: GoalDialog | None = None
         self._shown_once = False
 
-        self.scene = PictureScene()
-        self.view = PictureView(self.scene)
+        self.view = PictureView()
         self.bar = ProblemBar()
         self.palette_rail = PartPalette()
         self.details = DetailsPanel()
         self.free_bodies = FreeBodyPanel()
+        self.answer_box = AnswerBox()
         self.steps = StepsView()
         self.graphs = GraphView()
         self.time_bar = TimeBar()
@@ -105,6 +167,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.state_label, 1)
         self._build_layout()
         self._connect_signals()
+        self.set_text_size(self.store.setting("text_size", READING_SIZE))
         self._show_problem(selected=-1)
 
         self.autosave_timer = QTimer(self)
@@ -114,6 +177,17 @@ class MainWindow(QMainWindow):
         self._recovery_settled = self.store.pending_recovery() is None
         if self._recovery_settled:
             self.autosave_timer.start()
+
+    @property
+    def problem(self) -> Case:
+        """The problem that is shown, of whatever kind."""
+        return self.entry.case
+
+    @property
+    def motion(self) -> Motion | None:
+        """The motion to play, if anything moves."""
+        motion = self.solution.motion if self.solution is not None else None
+        return motion if motion is not None and motion.moves else None
 
     def _fit_to_screen(self, width: int, height: int) -> None:
         """Open at the preferred size, but never larger than the screen's free area."""
@@ -232,6 +306,18 @@ class MainWindow(QMainWindow):
             "Work backwards: which value gives the result you want",
             ["Ctrl+F"],
         )
+        self.another_action = make(
+            "Another One Like This",
+            self.another_problem,
+            "The same kind of problem with other numbers, to practise on",
+            ["Ctrl+Shift+N"],
+        )
+        self.one_by_one_action = QAction("Show Steps One at a Time", self)
+        self.one_by_one_action.setCheckable(True)
+        self.one_by_one_action.setStatusTip(
+            "Keep every step closed, with a hint, until you open it"
+        )
+        self.one_by_one_action.toggled.connect(self._show_one_by_one)
         self.quit_action = make(
             "Quit MechanicsCanvas", self.close, "Quit MechanicsCanvas", [keys.Quit]
         )
@@ -259,8 +345,13 @@ class MainWindow(QMainWindow):
         self._rebuild_recent_menu()
         self.examples_menu = file_menu.addMenu("Open Example")
         self.examples_menu.setToolTipsVisible(True)
+        groups: dict[str, QMenu] = {}
+        self.example_groups = groups
         for example in EXAMPLES:
-            action = self.examples_menu.addAction(example.title)
+            if example.group not in groups:
+                groups[example.group] = self.examples_menu.addMenu(example.group)
+                groups[example.group].setToolTipsVisible(True)
+            action = groups[example.group].addAction(example.title)
             action.setToolTip(example.description)
             action.setStatusTip(example.description)
             action.triggered.connect(
@@ -281,14 +372,24 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.copy_action)
 
         view_menu = bar.addMenu("&View")
-        view_menu.addAction(self.forces_action)
+        view_menu.addActions([self.forces_action, self.one_by_one_action])
+        view_menu.addSeparator()
+        size_menu = view_menu.addMenu("Text Size")
+        self.size_actions = QActionGroup(self)
+        for name, size in TEXT_SIZES:
+            action = size_menu.addAction(name)
+            action.setCheckable(True)
+            action.setData(size)
+            action.setStatusTip("The size of the question, the steps and the answers")
+            action.triggered.connect(lambda _checked=False, size=size: self.set_text_size(size))
+            self.size_actions.addAction(action)
         view_menu.addSeparator()
         view_menu.addActions([self.zoom_in_action, self.zoom_out_action, self.fit_action])
         view_menu.addSeparator()
         view_menu.addAction(self.play_action)
 
         tools_menu = bar.addMenu("&Tools")
-        tools_menu.addActions([self.type_action, self.find_action])
+        tools_menu.addActions([self.type_action, self.find_action, self.another_action])
 
         help_menu = bar.addMenu("&Help")
         help_menu.addActions([self.guide_action, self.shortcuts_action])
@@ -307,6 +408,7 @@ class MainWindow(QMainWindow):
             self.deselect_action,
             self.type_action,
             self.find_action,
+            self.another_action,
             self.copy_action,
             self.play_action,
             self.forces_action,
@@ -354,37 +456,70 @@ class MainWindow(QMainWindow):
 
     def _build_layout(self) -> None:
         root = QWidget()
-        root_layout = QHBoxLayout(root)
+        root_layout = QVBoxLayout(root)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
-        root_layout.addWidget(self.palette_rail)
-
-        top = QWidget()
-        top_layout = QVBoxLayout(top)
-        top_layout.setContentsMargins(0, 0, 0, 0)
-        top_layout.setSpacing(0)
-        top_layout.addWidget(self.bar)
-        top_layout.addWidget(self.view, 1)
+        root_layout.addWidget(self.bar)
 
         bottom = QWidget()
         bottom_layout = QVBoxLayout(bottom)
-        bottom_layout.setContentsMargins(8, 6, 8, 6)
-        bottom_layout.setSpacing(6)
-        header = QHBoxLayout()
-        header.setSpacing(6)
-        self.headline = QLabel()
-        self.headline.setObjectName("sectionTitle")
-        self.headline.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        header.addWidget(self.headline, 1)
+        bottom_layout.setContentsMargins(8, 4, 8, 6)
+        bottom_layout.setSpacing(5)
+        bottom_layout.addLayout(self._page_row())
+        bottom_layout.addWidget(self.answer_box)
         self.pages = QStackedWidget()
+        self.pages.addWidget(self.steps)
+        self.pages.addWidget(self.graphs)
+        bottom_layout.addWidget(self.pages, 1)
+        bottom.setMinimumHeight(260)
+
+        self.middle = middle = QSplitter(Qt.Orientation.Vertical)
+        middle.setHandleWidth(5)
+        middle.setChildrenCollapsible(False)
+        self.view.setMinimumHeight(150)
+        middle.addWidget(self.view)
+        middle.addWidget(bottom)
+        # A taller window gives most of its room to the working.
+        middle.setStretchFactor(0, 2)
+        middle.setStretchFactor(1, 3)
+
+        self.side_tabs = QTabWidget()
+        self.side_tabs.addTab(self.free_bodies, "Free bodies")
+        self.side_tabs.addTab(self.details, "Details")
+        self.side_tabs.setTabToolTip(0, "Each body on its own, with every force on it")
+        self.side_tabs.setTabToolTip(1, "The whole problem, or the block you selected")
+        self.side_tabs.setMinimumWidth(290)
+        self.side_tabs.setMaximumWidth(430)
+
+        across = QSplitter(Qt.Orientation.Horizontal)
+        across.setHandleWidth(4)
+        across.setChildrenCollapsible(False)
+        across.addWidget(middle)
+        across.addWidget(self.side_tabs)
+        across.setStretchFactor(0, 1)
+        across.setSizes([1010, 334])
+
+        inner = QWidget()
+        inner_layout = QHBoxLayout(inner)
+        inner_layout.setContentsMargins(0, 0, 0, 0)
+        inner_layout.setSpacing(0)
+        inner_layout.addWidget(self.palette_rail)
+        inner_layout.addWidget(across, 1)
+        self.solution_area = Veiled(inner)
+        root_layout.addWidget(self.solution_area, 1)
+        self.setCentralWidget(root)
+
+    def _page_row(self) -> QHBoxLayout:
+        """Steps or graphs, and what can be done with the solution."""
+        row = QHBoxLayout()
+        row.setSpacing(6)
         self.page_buttons: list[QToolButton] = []
-        for number, (name, page, tip) in enumerate(
+        for number, (name, tip) in enumerate(
             (
-                ("Steps", self.steps, "The problem worked out by hand"),
-                ("Graphs", self.graphs, "Distance and speed against time"),
+                ("Steps", "The problem worked out by hand"),
+                ("Graphs", "Distance and speed against time"),
             )
         ):
-            self.pages.addWidget(page)
             button = QToolButton()
             button.setObjectName("segment")
             button.setText(name)
@@ -396,80 +531,100 @@ class MainWindow(QMainWindow):
             button.clicked.connect(
                 lambda _checked=False, number=number: self.pages.setCurrentIndex(number)
             )
-            header.addWidget(button)
+            row.addWidget(button)
             self.page_buttons.append(button)
-        copy = QPushButton("Copy")
-        copy.setToolTip(self.copy_action.toolTip())
-        copy.clicked.connect(self.copy_solution)
-        header.addWidget(copy)
-        pdf = QPushButton("Save PDF…")
-        pdf.setToolTip(self.pdf_action.toolTip())
-        pdf.clicked.connect(self.save_pdf)
-        header.addWidget(pdf)
-        self._solution_buttons = (copy, pdf, self.bar.find_button)
-        bottom_layout.addLayout(header)
-        bottom_layout.addWidget(self.pages, 1)
-        bottom.setMinimumHeight(220)
+        row.addStretch()
+        self.another_button = QPushButton("Another one like this")
+        self.copy_button = QPushButton("Copy")
+        self.pdf_button = QPushButton("Save PDF…")
+        for push, action in (
+            (self.another_button, self.another_action),
+            (self.copy_button, self.copy_action),
+            (self.pdf_button, self.pdf_action),
+        ):
+            push.setToolTip(action.toolTip())
+            push.clicked.connect(action.trigger)
+            row.addWidget(push)
+        return row
 
-        middle = QSplitter(Qt.Orientation.Vertical)
-        middle.setHandleWidth(4)
-        middle.setChildrenCollapsible(False)
-        middle.addWidget(top)
-        middle.addWidget(bottom)
-        middle.setStretchFactor(0, 3)
-        middle.setStretchFactor(1, 2)
-        middle.setSizes([480, 360])
-
-        self.side_tabs = QTabWidget()
-        self.side_tabs.addTab(self.free_bodies, "Free bodies")
-        self.side_tabs.addTab(self.details, "Details")
-        self.side_tabs.setTabToolTip(0, "Each block on its own, with every force on it")
-        self.side_tabs.setTabToolTip(1, "The whole problem, or the block you selected")
-        self.side_tabs.setMinimumWidth(310)
-        self.side_tabs.setMaximumWidth(430)
-
-        across = QSplitter(Qt.Orientation.Horizontal)
-        across.setHandleWidth(4)
-        across.setChildrenCollapsible(False)
-        across.addWidget(middle)
-        across.addWidget(self.side_tabs)
-        across.setStretchFactor(0, 1)
-        across.setSizes([1010, 334])
-        root_layout.addWidget(across, 1)
-        self.setCentralWidget(root)
+    def _share_height(self) -> None:
+        """Give the working at least half of the window."""
+        whole = self.middle.height()
+        working = min(whole - 150, max(260, round(self.height() * 0.53)))
+        self.middle.setSizes([whole - working, working])
 
     def _connect_signals(self) -> None:
         self.palette_rail.part_clicked.connect(self.add_part)
         self.bar.solve_requested.connect(self._solve_typed)
         self.bar.find_requested.connect(self.find_value)
-        self.steps.step_selected.connect(self.scene.light)
-        self.scene.block_selected.connect(self._block_selected)
-        self.scene.block_activated.connect(self._block_activated)
+        self.bar.changed.connect(self._text_changed)
+        self.bar.edit.textChanged.connect(self._update_title)
+        self.steps.step_selected.connect(self.view.light)
+        self.steps.answers_shown.connect(self._show_answers)
+        self.answer_box.one_by_one_changed.connect(self.one_by_one_action.setChecked)
+        self.answer_box.reveal_requested.connect(self.steps.reveal)
+        self.view.body_selected.connect(self._body_selected)
+        self.view.body_activated.connect(self._body_activated)
         self.view.menu_chosen.connect(self._menu_chosen)
         self.details.problem_changed.connect(self.change_problem)
         self.details.remove_requested.connect(self.remove_block)
         self.details.back_requested.connect(self._deselect)
+        self.details.text_requested.connect(self.bar.focus_text)
         self.time_bar.play_toggled.connect(self.playback.set_playing)
         self.time_bar.speed_changed.connect(self.playback.set_speed)
         self.time_bar.time_index_changed.connect(self._scrubbed)
         self.graphs.time_picked.connect(lambda share: self._pick_time(round(share * SAMPLES)))
         self.playback.playing_changed.connect(self.time_bar.set_playing)
         self.playback.time_index_changed.connect(self._show_time_index)
+        app = QApplication.instance()
+        assert isinstance(app, QApplication)
+        app.focusChanged.connect(self._focus_changed)
+
+    # ----- Keys without ⌘ or Ctrl -------------------------------------------------------------
+
+    def _focus_changed(self, _old: QWidget | None, now: QWidget | None) -> None:
+        """Space, Delete and Backspace belong to a box while someone types in it.
+
+        Qt itself keeps most keys for the box, but the menu bar of macOS sees them first.
+        """
+        if now is not None and now.window() is not self:
+            return
+        types = isinstance(now, (QLineEdit, QPlainTextEdit, QAbstractSpinBox))
+        presses = isinstance(now, (QAbstractButton, QComboBox))
+        self._set_plain_keys(erase=not types, space=not (types or presses))
+
+    def _set_plain_keys(self, *, erase: bool = True, space: bool = True) -> None:
+        self.remove_action.setShortcuts(
+            [QKeySequence(Qt.Key.Key_Delete), QKeySequence(Qt.Key.Key_Backspace)] if erase else []
+        )
+        self.play_action.setShortcuts([QKeySequence(Qt.Key.Key_Space)] if space else [])
 
     # ----- Changing the problem ---------------------------------------------------------------
 
-    def change_problem(self, problem: Problem, *, selected: int | None = None) -> None:
-        """Make ``problem`` the current one, as one undoable change."""
-        if problem != self.problem:
-            self._undo.append(self.problem)
-            self._redo.clear()
-            self.problem = problem
-        self._show_problem(selected=self.scene.selected if selected is None else selected)
+    def change_problem(self, case: Case, *, selected: int | None = None) -> None:
+        """Make ``case`` the current one, as one undoable change."""
+        entry = self.entry if case == self.problem else Entry(case)
+        self._change_entry(entry, selected=self.view.selected if selected is None else selected)
 
-    def _solve_typed(self, problem: Problem) -> None:
-        self.change_problem(problem, selected=-1)
+    def _change_entry(self, entry: Entry, *, selected: int = -1) -> None:
+        if entry != self.entry:
+            self._undo.append(self.entry)
+            self._redo.clear()
+            self.entry = entry
+        self._show_problem(selected=selected)
+
+    def _solve_typed(self, entry: Entry) -> None:
+        self._change_entry(entry)
         self.view.fit()
         self.view.setFocus()
+
+    def _row(self) -> Problem | None:
+        """The row of blocks to change, or None (saying why) for other kinds of problem."""
+        case = self.problem
+        if isinstance(case, Problem):
+            return filled_in(case, self.solution)
+        self.statusBar().showMessage(_SPECIAL, 6000)
+        return None
 
     def _try(self, change: Callable[[], tuple[Problem, int]]) -> None:
         """Make a change from the palette or a menu, or say why it cannot be made."""
@@ -483,125 +638,229 @@ class MainWindow(QMainWindow):
         self.view.refit()
 
     def add_part(self, part: str) -> None:
+        row = self._row()
+        if row is None:
+            return
         if part in ("friction", "force"):
-            self._change_block(part, self.scene.selected)
+            self._change_block(part, self.view.selected)
         elif part in ("wall", "spring"):
-            self._try(lambda: self._toggle_tie(part))
+            self._try(lambda: self._toggle_tie(row, part))
         else:
-            self._try(lambda: edit.add_block(self.problem, Place(part)))
+            # The height above the ground belongs to a block that may get another place.
+            self._try(lambda: edit.add_block(replace(row, ground=None), Place(part)))
             self.side_tabs.setCurrentWidget(self.details)
 
-    def _toggle_tie(self, part: str) -> tuple[Problem, int]:
-        selected = self.scene.selected
-        old = self.problem.tie
+    def _toggle_tie(self, row: Problem, part: str) -> tuple[Problem, int]:
+        selected = self.view.selected
+        old = row.tie
         wanted = _SPRING if part == "spring" else Tie()
         same = old is not None and old.is_spring == wanted.is_spring
-        return edit.set_tie(self.problem, selected, None if same else wanted), selected
+        return edit.set_tie(row, selected, None if same else wanted), selected
 
     def _change_block(self, part: str, index: int) -> None:
-        if index < 0 and len(self.problem.blocks) == 1:
+        row = self._row()
+        if row is None:
+            return
+        if index < 0 and len(row.blocks) == 1:
             index = 0
         if index < 0:
             self.statusBar().showMessage("Click a block in the picture first.", 6000)
             return
-        block = self.problem.blocks[index]
+        block = row.blocks[index]
         if part == "friction":
             value = 0.0 if block.static else _FRICTION
             changed = replace(block, static=value, kinetic=value)
         else:
-            way = {Place.FLOOR: "right", Place.SLOPE: "up", Place.HANGING: "down"}[block.place]
-            changed = replace(block, forces=(*block.forces, Force(10.0, way)))
-        self._try(lambda: (edit.change_block(self.problem, index, changed), index))
+            changed = replace(block, forces=(*block.forces, Force(10.0, USUAL_WAY[block.place])))
+        self._try(lambda: (edit.change_block(row, index, changed), index))
         self.side_tabs.setCurrentWidget(self.details)
 
     def _menu_chosen(self, what: str, index: int) -> None:
         if what == "edit":
-            self._block_activated(index)
+            self._body_activated(index)
         elif what == "remove":
             self.remove_block(index)
         else:
             self._change_block(what, index)
 
     def remove_block(self, index: int) -> None:
-        self._try(lambda: (edit.remove_block(self.problem, index), -1))
+        row = self._row()
+        if row is not None:
+            self._try(lambda: (edit.remove_block(replace(row, ground=None), index), -1))
 
     def _remove_selected(self) -> None:
-        if self.scene.selected >= 0:
-            self.remove_block(self.scene.selected)
+        if self.view.selected >= 0:
+            self.remove_block(self.view.selected)
 
     def undo(self) -> None:
-        if self._undo:
-            self._redo.append(self.problem)
-            self.problem = self._undo.pop()
+        if self.bar.is_stale:
+            # What was typed but not solved is the last change.
+            self.bar.revert()
+        elif self._undo:
+            self._redo.append(self.entry)
+            self.entry = self._undo.pop()
             self._show_problem(selected=-1)
             self.view.refit()
 
     def redo(self) -> None:
         if self._redo:
-            self._undo.append(self.problem)
-            self.problem = self._redo.pop()
+            self._undo.append(self.entry)
+            self.entry = self._redo.pop()
             self._show_problem(selected=-1)
             self.view.refit()
+
+    def another_problem(self) -> None:
+        """The same kind of problem with other numbers, for the student to try."""
+        if self.bar.is_stale:
+            return
+        try:
+            case = another(self.problem, random.randrange(1, 1_000_000))
+        except ProblemError as error:
+            self.statusBar().showMessage(str(error), 6000)
+            return
+        if case == self.problem:
+            self.statusBar().showMessage("There is no other version of this problem.", 6000)
+            return
+        words = describe(case)
+        self.one_by_one_action.setChecked(True)
+        self._change_entry(Entry(case, "" if words == write(case) else words))
+        self.view.fit()
+        self.statusBar().showMessage("Try this one yourself. Open a step when you are stuck.", 8000)
 
     # ----- Showing the problem -----------------------------------------------------------------
 
     def _show_problem(self, *, selected: int) -> None:
         """Solve the current problem and refresh every view of it."""
         self.playback.set_playing(False)
-        trouble = ""
+        self._trouble = ""
+        case = self.problem
         try:
-            self.solution = solve_by_hand(self.problem)
+            self.solution = solve(case)
         except ProblemError as error:
-            self.solution, trouble = None, str(error)
+            self.solution, self._trouble = None, str(error)
         solution = self.solution
-        motion = solution.motion if solution is not None else None
-        self.bar.show_problem(write_problem(self.problem))
-        self.scene.set_problem(self.problem, motion, selected)
-        selected = self.scene.selected
+        self.bar.show_entry(self.entry)
+        drawn = solution if solution is not None else _outline_only(case)
+        self.view.editable = isinstance(case, Problem)
+        self._drawn = drawn
+        self._picture = Picture(drawn) if drawn is not None else None
+        self.view.show_picture(self._picture, selected)
         self.view.refit()
-        self.details.show_problem(self.problem, selected, solution, trouble)
-        self.steps.set_solution(solution, trouble)
-        self.headline.setText(solution.headline if solution is not None else "No answer")
-        self.headline.setToolTip(self.headline.text())
-        self.graphs.show_motion(motion, max(0, selected))
-        self.free_bodies.diagrams.selected = selected
+        self.steps.set_solution(solution, self._trouble)
+        self.answer_box.show_solution(solution, self._trouble)
         if solution is None:
-            self.view.show_problem_message(trouble)
-            self.free_bodies.show_analysis(None)
+            self.view.show_problem_message(self._trouble)
         else:
             self.view.hide_message()
-        if motion is not None and motion.moves:
+        self._timeline = None
+        self.time_bar.clear()
+        self.palette_rail.set_usable("" if isinstance(case, Problem) else _SPECIAL)
+        self._show_answers(self.steps.shows_answers)
+        self._refresh_actions()
+        self._update_title()
+
+    def _show_answers(self, shown: bool) -> None:
+        """Show or hide whatever would give the answers away."""
+        self.answer_box.show_answers(shown)
+        solution = self.solution
+        if solution is not None:
+            drawn = solution if shown else still_asked(solution)
+            if drawn != self._drawn:
+                self._drawn, self._picture = drawn, Picture(drawn)
+        self.view.show_answers(shown, self._picture)
+        self._show_timeline(shown)
+        self._show_graphs()
+        self.details.shows_answers = shown
+        self._show_details()
+        self.free_bodies.show_selected(self.view.selected)
+        self._show_time_index(self.time_bar.index)
+
+    def _show_timeline(self, shown: bool) -> None:
+        """Whether anything moves is part of the answer, so the slider waits for it too."""
+        motion = self.motion if shown else None
+        if motion is None:
+            self.playback.set_playing(False)
+            self.playback.set_timeline(samples=0, duration=0.0)
+            why = "No answer" if self.solution is None else _why_no_motion(self.solution)[0]
+            self.time_bar.clear(why if shown else "Hidden for now")
+        elif motion is not self._timeline:
             self.time_bar.set_timeline(motion.duration)
             self.playback.set_timeline(samples=SAMPLES + 1, duration=motion.duration)
-        else:
-            self.time_bar.clear("Nothing moves" if motion is not None else "No answer")
-            self.playback.set_timeline(samples=0, duration=0.0)
-        self.play_action.setEnabled(motion is not None and motion.moves)
-        for button in self._solution_buttons:
-            button.setEnabled(solution is not None)
-        for action in (self.pdf_action, self.copy_action, self.find_action):
-            action.setEnabled(solution is not None)
-        self.undo_action.setEnabled(bool(self._undo))
-        self.redo_action.setEnabled(bool(self._redo))
-        self._show_time_index(0)
-        self._update_title()
+        self._timeline = motion
+        self._refresh_actions()
+
+    def _show_details(self) -> None:
+        self.details.show_problem(self.problem, self.view.selected, self.solution, self._trouble)
+
+    def _show_graphs(self) -> None:
+        letters = isinstance(self.problem, Problem) and (
+            self.solution is not None and self.solution.in_letters
+        )
+        why_not = "There is no answer, so there is nothing to plot."
+        if self.solution is not None:
+            why_not = _why_no_motion(self.solution)[1]
+        if letters:
+            why_not = "The answer is in letters, so there are no numbers to plot."
+        if not self.steps.shows_answers:
+            why_not = "The graphs appear together with the answers."
+        self.graphs.show_motion(
+            None if letters else self._timeline, max(0, self.view.selected), why_not
+        )
+
+    def _refresh_actions(self) -> None:
+        """Only what makes sense for this problem, and nothing about an old one."""
+        stale = self.bar.is_stale
+        solved = self.solution is not None and not stale
+        row = isinstance(self.problem, Problem)
+        numbers = self.solution is not None and not self.solution.in_letters
+        why = "" if row and numbers else _SPECIAL if not row else _IN_LETTERS
+        for action in (self.pdf_action, self.png_action, self.copy_action):
+            action.setEnabled(solved)
+        self.copy_button.setEnabled(solved)
+        self.pdf_button.setEnabled(solved)
+        self.find_action.setEnabled(solved and not why)
+        self.bar.find_button.setEnabled(solved and not why)
+        self.bar.find_button.setToolTip(
+            why or "Work backwards: which mass, slope or friction gives this result?"
+        )
+        self.another_action.setEnabled(solved)
+        self.another_button.setEnabled(solved)
+        self.play_action.setEnabled(self._timeline is not None and not stale)
+        self.time_bar.setEnabled(self._timeline is not None and not stale)
+        self.remove_action.setEnabled(row and not stale)
+        self.undo_action.setEnabled(stale or bool(self._undo))
+        self.redo_action.setEnabled(bool(self._redo) and not stale)
+
+    def _text_changed(self, stale: bool) -> None:
+        """The solution below belongs to another text now, so it must not look valid."""
+        if stale:
+            self.playback.set_playing(False)
+        self.solution_area.set_covered(stale)
+        self._refresh_actions()
+
+    def _moment(self, index: int) -> Moment | None:
+        motion = self._timeline
+        return motion.at(motion.duration * index / SAMPLES) if motion is not None else None
 
     def _show_time_index(self, index: int) -> None:
         self.time_bar.set_index(index)
-        if self.solution is None:
-            self.state_label.setText("No answer")
-            self.details.show_moment(None)
-            return
-        motion = self.solution.motion
-        time = motion.duration * index / SAMPLES if motion.moves else 0.0
-        moment = motion.at(time)
-        self.scene.show_moment(moment)
-        self.free_bodies.show_analysis(moment.analysis)
+        moment = self._moment(index)
+        shown = self.steps.shows_answers
+        self.view.show_time(moment.time if moment is not None else 0.0)
+        self.free_bodies.show_bodies(self.solution, moment, forces=shown)
         self.details.show_moment(moment)
-        self.graphs.show_time(time)
-        self.state_label.setText(
-            moment_text(motion, time, max(0, self.scene.selected)) if motion.moves else "At rest"
-        )
+        if moment is not None:
+            self.graphs.show_time(moment.time)
+        self.state_label.setText(self._state_text(moment) if shown else "")
+
+    def _state_text(self, moment: Moment | None) -> str:
+        if self.solution is None:
+            return "No answer"
+        if self.solution.in_letters:
+            return "The picture is drawn for sample values of the letters"
+        if moment is None or self.motion is None:
+            return formula(plain(self.solution.headline))
+        return moment_text(self.motion, moment.time, max(0, self.view.selected))
 
     def _scrubbed(self, index: int) -> None:
         self.playback.seek(index)
@@ -611,38 +870,52 @@ class MainWindow(QMainWindow):
         self._scrubbed(index)
 
     def _show_forces(self, shown: bool) -> None:
-        self.scene.set_forces_shown(shown)
+        self.view.show_forces(shown)
 
-    def _block_selected(self, index: int) -> None:
-        self.details.show_problem(
-            self.problem,
-            index,
-            self.solution,
-            "" if self.solution is not None else self.view.banner_label.text(),
-        )
-        self.free_bodies.show_block(index)
+    def _show_one_by_one(self, on: bool) -> None:
+        self.answer_box.one_by_one.setChecked(on)
+        self.steps.set_one_by_one(on)
+
+    def set_text_size(self, size: int) -> None:
+        """How large the question, the steps and the answers are; remembered."""
+        if size not in (known for _, known in TEXT_SIZES):
+            size = READING_SIZE
+        for action in self.size_actions.actions():
+            action.setChecked(action.data() == size)
+        self.text_size = size
+        self.setStyleSheet(reading_style(size))
+        if self.store.setting("text_size", READING_SIZE) != size:
+            self.store.set_setting("text_size", size)
         if self.solution is not None:
-            self.graphs.show_motion(self.solution.motion, max(0, index))
+            # Fractions are measured when the page is made.
+            self.steps.refresh()
+            self.answer_box.show_answers(self.steps.shows_answers)
+
+    def _body_selected(self, index: int) -> None:
+        self._show_details()
+        self.free_bodies.show_selected(index)
+        self._show_graphs()
         self._show_time_index(self.time_bar.index)
 
-    def _block_activated(self, index: int) -> None:
-        self.scene.select(index)
+    def _body_activated(self, index: int) -> None:
+        self.view.select(index)
         self.side_tabs.setCurrentWidget(self.details)
         self.details.edit_mass()
 
     def _deselect(self) -> None:
-        self.scene.clearSelection()
-        self.scene.light(())
+        self.view.select(-1)
+        self.view.light(())
 
     # ----- Working backwards, copying, exporting ------------------------------------------------
 
     def find_value(self) -> None:
-        if self.solution is None:
-            self.statusBar().showMessage("Solve the problem first, then find a value.", 6000)
+        case = self.problem
+        if self.solution is None or not isinstance(case, Problem) or self.solution.in_letters:
+            self.statusBar().showMessage("Solve a problem in numbers first.", 6000)
             return
         if self._goal_dialog is not None:
             self._goal_dialog.close()
-        dialog = GoalDialog(self.problem, self.scene.selected, self)
+        dialog = GoalDialog(case, self.view.selected, self)
         dialog.problem_chosen.connect(self.change_problem)
         self._goal_dialog = dialog
         # Blocks changes to the problem it is about, but returns at once.
@@ -651,16 +924,13 @@ class MainWindow(QMainWindow):
     def copy_solution(self) -> None:
         if self.solution is None:
             return
-        QGuiApplication.clipboard().setText(
-            solution_text(self.solution, write_problem(self.problem))
-        )
+        QGuiApplication.clipboard().setText(solution_text(self.solution, self.entry.text))
         self.statusBar().showMessage("Solution copied", 4000)
 
     def _export_path(self, title: str, suffix: str, kind: str) -> Path | None:
         folder = self._current_path.parent if self._current_path is not None else Path.home()
-        name = Path(self._document_name()).stem
         chosen, _ = QFileDialog.getSaveFileName(
-            self, title, str(folder / f"{name}{suffix}"), f"{kind} (*{suffix})"
+            self, title, str(folder / self._suggested_name(suffix)), f"{kind} (*{suffix})"
         )
         if not chosen:
             return None
@@ -675,33 +945,32 @@ class MainWindow(QMainWindow):
     def save_png(self) -> None:
         path = self._export_path("Export Picture", ".png", "PNG picture")
         if path is not None:
-            self._export(path, lambda target: self._as_printed(export_png, target))
+            self._export(path, self.write_png)
+
+    def write_png(self, path: Path) -> None:
+        assert self.solution is not None
+        export_png(path, Picture(self.solution), forces=self.forces_action.isChecked())
 
     def write_pdf(self, path: Path) -> None:
         assert self.solution is not None
-        solution = self.solution
-        title = Path(self._document_name()).stem
+        title = self._plain_name()
         if title == "Untitled":
             title = "Worked solution"
-        self._as_printed(
-            lambda target, scene: export_pdf(
-                target, scene, solution, title=title, typed=write_problem(self.problem)
-            ),
+        export_pdf(
             path,
+            Picture(self.solution),
+            self.solution,
+            title=title,
+            typed=self.entry.text,
+            read_as=write(self.problem) if self.entry.words else "",
+            forces=self.forces_action.isChecked(),
         )
 
-    def _as_printed(self, export: Callable[[Path, PictureScene], None], path: Path) -> None:
-        """Export a fresh picture at the start of the motion, with nothing selected."""
-        scene = PictureScene(grid=False)
-        scene.set_forces_shown(self.scene.forces_shown)
-        scene.set_problem(self.problem, self.solution.motion if self.solution else None)
-        export(path, scene)
-
-    def _export(self, path: Path, write: Callable[[Path], None]) -> None:
+    def _export(self, path: Path, export: Callable[[Path], None]) -> None:
         try:
-            write(path)
+            export(path)
         except OSError as error:
-            QMessageBox.critical(self, "Could not export", f"{path.name}: {error}")
+            QMessageBox.critical(self, "Could not export", f"{path.name}: {_reason(error)}.")
             return
         self.statusBar().showMessage(f"Saved {path.name}", 6000)
 
@@ -709,21 +978,37 @@ class MainWindow(QMainWindow):
 
     @property
     def has_unsaved_changes(self) -> bool:
-        return self._recovered or self.problem != self._saved
+        if self._recovered or self._unsolved_text():
+            return True
+        return (self.problem, self.entry.words) != self._saved
+
+    def _unsolved_text(self) -> str:
+        """What was typed but not solved yet."""
+        return self.bar.text() if self.bar.is_stale and self.bar.text().strip() else ""
 
     def _document_name(self) -> str:
         return self._current_path.name if self._current_path is not None else self._untitled_name
+
+    def _plain_name(self) -> str:
+        """The name without its suffix."""
+        return self._current_path.stem if self._current_path is not None else self._untitled_name
+
+    def _suggested_name(self, suffix: str) -> str:
+        """A file name with only the characters that every system allows."""
+        allowed = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", self._plain_name())
+        return f"{' '.join(allowed.split()).rstrip('. ') or 'Untitled'}{suffix}"
 
     def _update_title(self) -> None:
         self.setWindowTitle(f"{self._document_name()}[*] — MechanicsCanvas")
         self.setWindowModified(self.has_unsaved_changes)
 
-    def _replace_problem(self, problem: Problem, path: Path | None, name: str = "Untitled") -> None:
+    def _replace_problem(self, entry: Entry, path: Path | None, name: str = "Untitled") -> None:
         """Show another document; its history starts afresh."""
         self._undo.clear()
         self._redo.clear()
         self._recovered = False
-        self.problem = self._saved = problem
+        self.entry = entry
+        self._saved = (entry.case, entry.words)
         self._current_path = path
         self._untitled_name = name
         self._show_problem(selected=-1)
@@ -731,11 +1016,12 @@ class MainWindow(QMainWindow):
 
     def new_problem(self) -> None:
         if self._confirm_discard_changes():
-            self._replace_problem(check(parse_problem("2 kg on floor, F = 10 N right")), None)
+            self._replace_problem(Entry(parse(_NEW)), None)
+            self.bar.focus_text()
 
     def open_example(self, example: Example) -> None:
         if self._confirm_discard_changes():
-            self._replace_problem(parse_problem(example.text), None, example.title)
+            self._replace_problem(Entry(parse(example.text)), None, example.title)
 
     def open_file(self) -> None:
         folder = self._current_path.parent if self._current_path is not None else Path.home()
@@ -747,24 +1033,36 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard_changes():
             return False
         try:
-            problem = load_problem(path)
+            saved = load_saved(path)
         except ProblemFileError as error:
             QMessageBox.critical(self, "Could not open", str(error))
             return False
-        self._replace_problem(problem, path)
+        self._replace_problem(saved_entry(saved.case, saved.question), path)
         self.store.add_recent(path)
         return True
 
+    def _solve_before_saving(self) -> bool:
+        """What is saved is the problem that is shown, so solve what was typed first."""
+        if self.bar.is_stale:
+            self.bar.solve()
+        if self.bar.is_stale:
+            self.statusBar().showMessage("Not saved: the new text cannot be read yet.", 8000)
+            return False
+        return True
+
     def save_file(self) -> bool:
+        if not self._solve_before_saving():
+            return False
         if self._current_path is None:
             return self.save_file_as()
         return self._write_problem(self._current_path)
 
     def save_file_as(self) -> bool:
+        if not self._solve_before_saving():
+            return False
         folder = self._current_path.parent if self._current_path is not None else Path.home()
-        name = Path(self._document_name()).stem
         chosen, _ = QFileDialog.getSaveFileName(
-            self, "Save Problem", str(folder / f"{name}{SUFFIX}"), _FILTER
+            self, "Save Problem", str(folder / self._suggested_name(SUFFIX)), _FILTER
         )
         if not chosen:
             return False
@@ -775,12 +1073,12 @@ class MainWindow(QMainWindow):
 
     def _write_problem(self, path: Path) -> bool:
         try:
-            save_problem(path, self.problem)
+            save_problem(path, self.problem, self.entry.words)
         except OSError as error:
-            QMessageBox.critical(self, "Could not save", f"{path.name}: {error}")
+            QMessageBox.critical(self, "Could not save", f"{path.name}: {_reason(error)}.")
             return False
         self._current_path = path
-        self._saved = self.problem
+        self._saved = (self.problem, self.entry.words)
         self._recovered = False
         self.store.add_recent(path)
         self.store.clear_autosave()
@@ -810,7 +1108,10 @@ class MainWindow(QMainWindow):
         box.setWindowTitle("Unsaved changes")
         name = self._current_path.name if self._current_path is not None else "this problem"
         box.setText(f"Do you want to save the changes to {name}?")
-        box.setInformativeText("Your changes will be lost if you don't save them.")
+        lost = "Your changes will be lost if you don't save them."
+        if self._unsolved_text():
+            lost = f"The text in the box has not been solved yet. {lost}"
+        box.setInformativeText(lost)
         box.setStandardButtons(
             QMessageBox.StandardButton.Save
             | QMessageBox.StandardButton.Discard
@@ -840,7 +1141,13 @@ class MainWindow(QMainWindow):
         if not self._recovery_settled:
             return  # The earlier session's copy is still waiting for an answer.
         if self.has_unsaved_changes:
-            self.store.write_autosave(self.problem, self._current_path, self._document_name())
+            self.store.write_autosave(
+                self.problem,
+                self._current_path,
+                self._document_name(),
+                self.entry.words,
+                self._unsolved_text(),
+            )
         else:
             self.store.clear_autosave()
 
@@ -866,12 +1173,16 @@ class MainWindow(QMainWindow):
                 self.store.clear_autosave()
                 return False
             try:
-                problem = load_problem(recovery.autosave)
+                saved = load_saved(recovery.autosave)
             except ProblemFileError:
                 self.store.clear_autosave()
                 return False
-            self._replace_problem(problem, recovery.source, recovery.name)
+            self._replace_problem(
+                saved_entry(saved.case, saved.question), recovery.source, recovery.name
+            )
             self._recovered = True
+            if saved.typed:
+                self.bar.put_text(saved.typed)
             self._update_title()
             self.statusBar().showMessage("Recovered your unsaved work. Save it to keep it.", 8000)
             return True
@@ -893,6 +1204,8 @@ class MainWindow(QMainWindow):
         return self._show_help("Quick Start Guide", QUICK_START_HTML)
 
     def show_shortcuts(self) -> HelpDialog:
+        # The keys a box borrows while it has the cursor belong in the list too.
+        self._set_plain_keys()
         return self._show_help("Keyboard Shortcuts", shortcuts_html(self._all_actions()))
 
     def show_about(self) -> HelpDialog:
@@ -911,6 +1224,10 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         if not self._shown_once:
             self._shown_once = True
-            # Wait for the splitters to settle so the fit uses the final size.
-            QTimer.singleShot(0, self.view, self.view.fit)
+            # Wait for the window to settle so both use its final size.
+            QTimer.singleShot(0, self.view, self._settle)
             self.view.setFocus()
+
+    def _settle(self) -> None:
+        self._share_height()
+        self.view.fit()

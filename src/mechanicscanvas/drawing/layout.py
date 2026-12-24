@@ -10,6 +10,8 @@ import math
 from dataclasses import dataclass
 
 from mechanicscanvas.domain.problem import Place, Problem, climb, group
+from mechanicscanvas.domain.values import is_letter
+from mechanicscanvas.formatting import number as shown_number
 
 BLOCK_LENGTH, BLOCK_HEIGHT = 66.0, 48.0
 HANGING_WIDTH = 60.0
@@ -20,6 +22,9 @@ LEAD = 104.0  # rope between a pulley and the nearest block
 GAP = 84.0  # rope between two blocks
 WALL_ROPE, WALL_SPRING = 84.0, 120.0
 _RIM = 12.0  # clear space between a table and a block hanging beside it
+
+#: Blocks that move up and down, and are drawn upright.
+_UPRIGHT = (Place.HANGING, Place.WALL)
 
 type Point = tuple[float, float]
 
@@ -109,7 +114,7 @@ class _Side:
 
     @property
     def half(self) -> float:
-        return (BLOCK_HEIGHT if self.place is Place.HANGING else BLOCK_LENGTH) / 2
+        return (BLOCK_HEIGHT if self.place in _UPRIGHT else BLOCK_LENGTH) / 2
 
 
 def _side(problem: Problem, members: list[int]) -> _Side:
@@ -122,7 +127,7 @@ def _side(problem: Problem, members: list[int]) -> _Side:
         (math.cos(angle), -math.sin(angle)),
         (-math.sin(angle), -math.cos(angle)),
         climb(problem, first) >= 0,
-        0.0 if place is Place.HANGING else -math.degrees(angle),
+        0.0 if place in _UPRIGHT else -math.degrees(angle),
     )
 
 
@@ -135,20 +140,24 @@ def arrange(problem: Problem) -> Layout:
     spots: dict[int, BlockSpot] = {}
 
     def place(side: _Side, index: int, rope_point: Point) -> None:
-        width = HANGING_WIDTH if side.place is Place.HANGING else BLOCK_LENGTH
+        width = HANGING_WIDTH if side.place in _UPRIGHT else BLOCK_LENGTH
         spots[index] = BlockSpot(rope_point, side.forward, side.out, side.turn, width, BLOCK_HEIGHT)
+
+    def gap_before(index: int) -> float:
+        """Clear space between a block and the one before it."""
+        return 0.0 if problem.joints[index - 1] == "touch" else GAP
 
     def backwards_from(side: _Side, point: Point, lead: float) -> None:
         distance = lead + side.half
         for index in reversed(side.members):
             place(side, index, along(point, side.forward, -distance))
-            distance += 2 * side.half + GAP
+            distance += 2 * side.half + (gap_before(index) if index else 0.0)
 
     def forwards_from(side: _Side, point: Point, lead: float) -> None:
         distance = lead + side.half
         for index in side.members:
             place(side, index, along(point, side.forward, distance))
-            distance += 2 * side.half + GAP
+            distance += 2 * side.half + (gap_before(index + 1) if index + 1 < count else 0.0)
 
     tie = problem.tie
     wall_gap = WALL_SPRING if tie is not None and tie.is_spring else WALL_ROPE
@@ -168,7 +177,8 @@ def arrange(problem: Problem) -> Layout:
         if len(sides) == 3:
             middle = sides[1]
             number = len(middle.members)
-            length = 2 * LEAD + number * BLOCK_LENGTH + (number - 1) * GAP
+            length = 2 * LEAD + number * BLOCK_LENGTH
+            length += sum(gap_before(index) for index in middle.members[1:])
             forwards_from(middle, (0.0, -radius), LEAD)
             far = (length, 0.0)
             pulleys.append((far, radius))
@@ -218,7 +228,7 @@ def _grounds(
     anchor: Point | None,
 ) -> tuple[list[Ground], list[Point]]:
     """Solids under the blocks, and where each pulley's bracket is fixed."""
-    solid = [side for side in sides if side.place is not Place.HANGING]
+    solid = [side for side in sides if side.place not in _UPRIGHT]
     brackets = [(centre[0], centre[1] - radius - 34.0) for centre, radius in pulleys]
     if not solid:
         return [], brackets
@@ -288,7 +298,7 @@ def _angles(problem: Problem, sides: list[_Side], grounds: list[Ground]) -> list
                 corner,
                 0.0 if side.rising else 180.0,
                 angle if side.rising else -angle,
-                f"{angle:g}°",
+                shown_number(angle, 4) + ("" if is_letter(angle) else "°"),
             )
         )
     return marks

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
-from mechanicscanvas.domain.problem import Problem, ProblemError
+from mechanicscanvas.domain.problem import ProblemError
 
-from .notation import parse_problem, write_problem
+from .notation import Case, parse, write
 
 SUFFIX = ".mechanicscanvas"
 _FORMAT = "mechanicscanvas"
@@ -19,31 +21,62 @@ class ProblemFileError(ValueError):
     """The file cannot be opened; the message says why."""
 
 
-def save_problem(path: Path, problem: Problem) -> None:
-    data = {"format": _FORMAT, "version": _VERSION, "problem": write_problem(problem)}
+@dataclass(frozen=True, slots=True)
+class Saved:
+    case: Case
+    #: The question in the words it was typed in, if it was not typed in the short form.
+    question: str = ""
+    #: Text that was typed but not solved yet. Only an autosave has it.
+    typed: str = ""
+
+
+def write_whole(path: Path, content: bytes) -> None:
+    """Write a file so that a failure part-way leaves the old one, not half a new one."""
+    if path.exists() and not os.access(path, os.W_OK):
+        # Swapping in a new file would get round this without a word.
+        raise PermissionError(errno.EACCES, "this file is read-only", str(path))
     temporary = path.with_name(path.name + ".tmp")
     try:
-        temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", "utf-8")
-        # Swap in whole, so a crash part-way leaves the old file, not half a new one.
+        temporary.write_bytes(content)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
 
-def load_problem(path: Path) -> Problem:
+def save_problem(path: Path, case: Case, question: str = "", typed: str = "") -> None:
+    data = {"format": _FORMAT, "version": _VERSION, "problem": write(case)}
+    if question:
+        # Older versions of the app read only "problem" and ignore this.
+        data["question"] = question
+    if typed:
+        data["typed"] = typed
+    write_whole(path, (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
+def load_saved(path: Path) -> Saved:
+    not_ours = f"{path.name} is not a MechanicsCanvas problem."
     try:
         data = json.loads(path.read_text("utf-8"))
     except OSError as error:
         raise ProblemFileError(f"{path.name} could not be read: {error.strerror}.") from error
-    except ValueError:
-        raise ProblemFileError(f"{path.name} is not a MechanicsCanvas problem.") from None
+    except (ValueError, RecursionError):
+        raise ProblemFileError(not_ours) from None
     if not isinstance(data, dict) or data.get("format") != _FORMAT:
-        raise ProblemFileError(f"{path.name} is not a MechanicsCanvas problem.")
-    if not isinstance(data.get("version"), int) or data["version"] > _VERSION:
+        raise ProblemFileError(not_ours)
+    version = data.get("version")
+    if type(version) is not int or version < 1:  # true and false are integers to Python
+        raise ProblemFileError(not_ours)
+    if version > _VERSION:
         raise ProblemFileError(f"{path.name} was saved by a newer version of MechanicsCanvas.")
+    question, typed = data.get("question", ""), data.get("typed", "")
     try:
-        return parse_problem(str(data.get("problem", "")))
+        case = parse(str(data.get("problem", "")))
     except ProblemError as error:
         raise ProblemFileError(
             f"{path.name} holds a problem that cannot be read: {error}"
         ) from None
+    return Saved(
+        case,
+        question if isinstance(question, str) else "",
+        typed if isinstance(typed, str) else "",
+    )

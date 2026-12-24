@@ -23,22 +23,29 @@ from mechanicscanvas.domain import edit
 from mechanicscanvas.domain.problem import (
     FORCE_DIRECTIONS,
     HEADINGS,
+    Drag,
     Force,
     Place,
     Problem,
     ProblemError,
+    Slot,
     Tie,
     check,
 )
-from mechanicscanvas.formatting import exact, quantity
+from mechanicscanvas.domain.values import Letter
+from mechanicscanvas.formatting import exact, plain, quantity
 from mechanicscanvas.solver.motion import Moment
-from mechanicscanvas.study.notation import parse_amount
-from mechanicscanvas.study.worked import WorkedSolution
+from mechanicscanvas.study.notation import Case, parse_amount
+from mechanicscanvas.study.solution import Solution
+
+from .changes import USUAL_WAY, filled_in, without_question
+from .rich_text import formula
 
 _PLACES = (
     (Place.FLOOR, "On the floor"),
     (Place.SLOPE, "On a slope"),
     (Place.HANGING, "Hanging"),
+    (Place.WALL, "Against a wall"),
 )
 _WORDS = {
     "right": "Right",
@@ -46,6 +53,7 @@ _WORDS = {
     "up": "Up",
     "down": "Down",
     "horizontal": "Horizontal, into the slope",
+    "into": "Into the wall",
 }
 
 
@@ -63,15 +71,27 @@ def _wrapped(text: str = "", name: str = "") -> QLabel:
 
 
 def _amount(value: float, unit: str) -> str:
+    if isinstance(value, Letter):
+        return value.text
     return f"{exact(float(f'{value:.10g}'))}{'' if unit == '°' else ' '}{unit}".rstrip()
 
 
-def _centimetres(text: str) -> float | None:
-    """The stretch box shows centimetres, so a bare number means those."""
+def centimetres_text(stretch: float) -> str:
+    return stretch.text if isinstance(stretch, Letter) else _amount(stretch * 100, "cm")
+
+
+def centimetres(text: str) -> float | None:
+    """A stretch is shown in centimetres, so a bare number means those."""
     if not text.strip():
         return None
     has_unit = any(letter.isalpha() for letter in text)
     return parse_amount(text if has_unit else f"{text} cm", "length")
+
+
+def _can_tilt(place: Place, direction: str) -> bool:
+    if place is Place.WALL:
+        return direction == "into"
+    return place is not Place.HANGING and direction in HEADINGS[place]
 
 
 class DetailsPanel(QScrollArea):
@@ -79,12 +99,17 @@ class DetailsPanel(QScrollArea):
     problem_changed = Signal(object)
     remove_requested = Signal(int)
     back_requested = Signal()
+    #: The student wants to change the text of the problem.
+    text_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.problem: Problem | None = None
         self.block = -1
-        self.solution: WorkedSolution | None = None
+        self.case: Case | None = None
+        self.solution: Solution | None = None
+        #: Hidden while the student is still trying.
+        self.shows_answers = True
         self._readings: QLabel | None = None
         self.fields: dict[str, QWidget] = {}
         self.setWidgetResizable(True)
@@ -93,17 +118,21 @@ class DetailsPanel(QScrollArea):
     # ----- Showing ----------------------------------------------------------------------
 
     def show_problem(
-        self, problem: Problem, block: int, solution: WorkedSolution | None, trouble: str = ""
+        self, case: Case, block: int, solution: Solution | None, trouble: str = ""
     ) -> None:
         """Lay the panel out afresh, keeping the cursor in the box it was in."""
         focused = next((name for name, field in self.fields.items() if field.hasFocus()), None)
-        self.problem, self.block, self.solution = problem, block, solution
+        self.case, self.block, self.solution = case, block, solution
+        self.problem = case if isinstance(case, Problem) else None
+        self._readings = None
         self.fields = {}
         page = QWidget()
         self._layout = QVBoxLayout(page)
         self._layout.setContentsMargins(10, 10, 10, 10)
         self._layout.setSpacing(8)
-        if 0 <= block < len(problem.blocks):
+        if self.problem is None:
+            self._special_page(trouble)
+        elif 0 <= block < len(self.problem.blocks):
             self._block_page()
         else:
             self._overview_page(trouble)
@@ -123,7 +152,8 @@ class DetailsPanel(QScrollArea):
     def show_moment(self, moment: Moment | None) -> None:
         if self._readings is None or self.problem is None:
             return
-        if moment is None:
+        in_letters = self.solution is not None and self.solution.in_letters
+        if moment is None or in_letters or not self.shows_answers:
             self._readings.clear()
             return
         members = (
@@ -151,16 +181,33 @@ class DetailsPanel(QScrollArea):
 
     # ----- Building pages ---------------------------------------------------------------
 
+    def _status_card(self, trouble: str) -> None:
+        card = QFrame()
+        card.setObjectName("statusCard")
+        kind, text = "problem", formula(trouble)
+        if not trouble and self.shows_answers and self.solution is not None:
+            # Labels cannot draw a fraction bar, so formulas go on one line.
+            kind, text = "ok", f"✓ {formula(plain(self.solution.headline))}."
+        elif not trouble:
+            kind, text = "info", "Try the steps first. The answer is hidden for now."
+        card.setProperty("kind", kind)
+        card_layout = QVBoxLayout(card)
+        card_layout.addWidget(_wrapped(text, "reading"))
+        self._layout.addWidget(card)
+
+    def _special_page(self, trouble: str) -> None:
+        """Lifts, stacks, knots and the like have no boxes to fill in."""
+        self._layout.addWidget(_title("Whole problem"))
+        self._status_card(trouble)
+        self._layout.addWidget(_wrapped("Change this problem in its text.", "reading"))
+        edit_text = QPushButton("Change the text")
+        edit_text.clicked.connect(self.text_requested.emit)
+        self._layout.addWidget(edit_text)
+
     def _overview_page(self, trouble: str) -> None:
         assert self.problem is not None
         self._layout.addWidget(_title("Whole problem"))
-        card = QFrame()
-        card.setObjectName("statusCard")
-        card.setProperty("kind", "problem" if trouble else "ok")
-        card_layout = QVBoxLayout(card)
-        text = trouble or (f"✓ {self.solution.headline}." if self.solution is not None else "")
-        card_layout.addWidget(_wrapped(text))
-        self._layout.addWidget(card)
+        self._status_card(trouble)
         grid = self._grid()
         self._field(
             grid,
@@ -176,7 +223,7 @@ class DetailsPanel(QScrollArea):
             _wrapped(
                 "Click a block in the picture to change it, or add parts from the left. "
                 "Click a step's title to outline its blocks.",
-                "hint",
+                "reading",
             )
         )
 
@@ -197,13 +244,14 @@ class DetailsPanel(QScrollArea):
             "Mass",
             _amount(block.mass, "kg"),
             lambda text: self._changed(mass=parse_amount(text, "mass")),
+            slot=Slot("mass", self.block),
         )
         place = QComboBox()
         for value, label in _PLACES:
             place.addItem(label, value)
         place.setCurrentIndex([value for value, _ in _PLACES].index(block.place))
         place.activated.connect(
-            lambda _index: self._try(
+            lambda _index: self._rebuild(
                 lambda: (
                     self._now()
                     if place.currentData() is block.place
@@ -219,23 +267,26 @@ class DetailsPanel(QScrollArea):
                 "Angle",
                 _amount(block.angle, "°"),
                 lambda text: self._changed(angle=parse_amount(text, "angle")),
+                slot=Slot("angle", self.block),
             )
         if block.place is not Place.HANGING:
             self._field(
                 grid,
                 "static",
                 "μs",
-                exact(block.static),
+                _amount(block.static, ""),
                 self._set_static,
                 "Friction coefficient while it stands still. 0 means smooth.",
+                slot=Slot("friction", self.block),
             )
             self._field(
                 grid,
                 "kinetic",
                 "μk",
-                exact(block.kinetic),
+                _amount(block.kinetic, ""),
                 lambda text: self._changed(kinetic=parse_amount(text, "number")),
                 "Friction coefficient while it slides; never more than μs.",
+                slot=Slot("friction", self.block),
             )
         self._speed_fields(grid)
         self._tie_fields(grid)
@@ -249,10 +300,12 @@ class DetailsPanel(QScrollArea):
         self._layout.addLayout(head)
         if not block.forces:
             self._layout.addWidget(
-                _wrapped("None. Weight, ropes and friction are automatic.", "hint")
+                _wrapped("None. Weight, ropes and friction are automatic.", "reading")
             )
         for number in range(len(block.forces)):
             self._force_fields(number)
+        for number in range(len(block.drags)):
+            self._drag_fields(number)
         self._add_readings()
         if len(self.problem.blocks) > 1:
             remove = QPushButton(f"Remove {block.name}")
@@ -281,7 +334,13 @@ class DetailsPanel(QScrollArea):
         text: str,
         change: Callable[[str], Problem],
         tip: str = "",
+        *,
+        slot: Slot | None = None,
     ) -> None:
+        unknown = slot is not None and self.problem is not None and self.problem.unknown == slot
+        if unknown:
+            text = "?"
+            tip = "This is what the question asks for. Type a value to use that instead."
         field = QLineEdit(text)
         field.setToolTip(tip)
 
@@ -289,7 +348,8 @@ class DetailsPanel(QScrollArea):
             if field.text() == text or not field.isModified():
                 return
             field.setModified(False)
-            if not self._try(lambda: change(field.text())):
+            typed = field.text()
+            if not self._try(lambda: without_question(change(typed)) if unknown else change(typed)):
                 with QSignalBlocker(field):
                     field.setText(text)
 
@@ -317,6 +377,13 @@ class DetailsPanel(QScrollArea):
         if problem != self.problem:
             self.problem_changed.emit(problem)
         return True
+
+    def _rebuild(self, change: Callable[[], Problem]) -> None:
+        """A change after which a question about one value may mean nothing any more."""
+        before = self.problem
+        self.problem = filled_in(self._now(), self.solution)
+        if not self._try(change):
+            self.problem = before
 
     def _changed(self, **values: object) -> Problem:
         block = replace(self._now().blocks[self.block], **values)  # type: ignore[arg-type]
@@ -378,15 +445,17 @@ class DetailsPanel(QScrollArea):
             "Spring k",
             _amount(tie.stiffness, "N/m"),
             lambda text: set_tie(replace(tie, stiffness=parse_amount(text, "stiffness"))),
+            slot=Slot("stiffness"),
         )
         self._field(
             grid,
             "stretch",
             "Stretched",
-            "" if tie.stretch is None else _amount(tie.stretch * 100, "cm"),
-            lambda text: set_tie(replace(tie, stretch=_centimetres(text))),
+            "" if tie.stretch is None else centimetres_text(tie.stretch),
+            lambda text: set_tie(replace(tie, stretch=centimetres(text))),
             "How much longer than its natural length; minus means squashed.\n"
             "Leave it empty to find the stretch at which everything rests.",
+            slot=Slot("stretch"),
         )
         field = self.fields["stretch"]
         assert isinstance(field, QLineEdit)
@@ -395,8 +464,7 @@ class DetailsPanel(QScrollArea):
     def add_force(self) -> None:
         def change() -> Problem:
             block = self._now().blocks[self.block]
-            usual = {Place.FLOOR: "right", Place.SLOPE: "up", Place.HANGING: "down"}[block.place]
-            return self._changed(forces=(*block.forces, Force(10.0, usual)))
+            return self._changed(forces=(*block.forces, Force(10.0, USUAL_WAY[block.place])))
 
         self._try(change)
 
@@ -419,9 +487,10 @@ class DetailsPanel(QScrollArea):
         self._field(
             grid,
             f"force{number}",
-            "Size",
+            force.name or "Size",
             _amount(force.size, "N"),
             lambda text: self._set_force(number, replace(force, size=parse_amount(text, "force"))),
+            slot=Slot("force", self.block, number),
         )
         directions = FORCE_DIRECTIONS[block.place]
         way = QComboBox()
@@ -430,7 +499,7 @@ class DetailsPanel(QScrollArea):
         way.setCurrentIndex(directions.index(force.direction))
 
         def turned(_index: int) -> None:
-            along = way.currentData() in HEADINGS[block.place]
+            along = _can_tilt(block.place, way.currentData())
             self._try(
                 lambda: self._set_force(
                     number,
@@ -442,7 +511,7 @@ class DetailsPanel(QScrollArea):
 
         way.activated.connect(turned)
         self._row(grid, f"way{number}", "Points", way)
-        if block.place is not Place.HANGING and force.direction in HEADINGS[block.place]:
+        if _can_tilt(block.place, force.direction):
             self._field(
                 grid,
                 f"tilt{number}",
@@ -451,10 +520,42 @@ class DetailsPanel(QScrollArea):
                 lambda text: self._set_force(
                     number, replace(force, angle=parse_amount(text, "angle"))
                 ),
-                "Degrees away from the surface. Minus presses into it.",
+                "Degrees above the horizontal."
+                if block.place is Place.WALL
+                else "Degrees away from the surface. Minus presses into it.",
+                slot=Slot("tilt", self.block, number),
             )
         remove = QPushButton("Remove force")
-        remove.clicked.connect(lambda: self._try(lambda: self._set_force(number, None)))
+        remove.clicked.connect(lambda: self._rebuild(lambda: self._set_force(number, None)))
+        grid.addWidget(remove, grid.rowCount(), 0, 1, 2)
+
+    def _set_drag(self, number: int, drag: Drag | None) -> Problem:
+        drags = list(self._now().blocks[self.block].drags)
+        if drag is None:
+            drags.pop(number)
+        else:
+            drags[number] = drag
+        return self._changed(drags=tuple(drags))
+
+    def _drag_fields(self, number: int) -> None:
+        """A resistance or braking force: it only has a size, and always opposes the motion."""
+        drag = self._now().blocks[self.block].drags[number]
+        frame = QFrame()
+        frame.setObjectName("card")
+        self._layout.addWidget(frame)
+        grid = QGridLayout(frame)
+        grid.setColumnStretch(1, 1)
+        self._field(
+            grid,
+            f"drag{number}",
+            drag.kind.capitalize(),
+            _amount(drag.size, "N"),
+            lambda text: self._set_drag(number, replace(drag, size=parse_amount(text, "force"))),
+            "Always points against the motion.",
+            slot=Slot("drag", self.block, number),
+        )
+        remove = QPushButton(f"Remove {drag.kind}")
+        remove.clicked.connect(lambda: self._rebuild(lambda: self._set_drag(number, None)))
         grid.addWidget(remove, grid.rowCount(), 0, 1, 2)
 
     def edit_mass(self) -> None:

@@ -5,10 +5,13 @@ A chain is a row of blocks that can each move along one line. Block ``i`` obeys
     m a = drive + friction + tension[i + 1] − tension[i]
 
 with forwards positive. Link 0 ties the first block to a wall and the last link ties the
-last block to one; the links between are ropes. Two rules make this more than algebra:
+last block to one; the links between join neighbours. Three rules make this more than algebra:
 
-* friction never starts a motion: it only answers, up to a limit; and
-* a rope can pull but not push: where it would have to push, it goes slack.
+* friction never starts a motion: it only answers, up to a limit;
+* a rope can pull but not push: where it would have to push, it goes slack; and
+* touching blocks can push but not pull: where they would have to pull, they part.
+
+A rod does both. A push is written as a negative tension.
 
 So the solver first asks whether everything can stay at rest. Only if it cannot does it
 look for a motion whose directions, friction and tensions all agree with one another.
@@ -23,9 +26,10 @@ from itertools import combinations, product
 
 type Range = tuple[float, float]
 
-FREE, ROPE, RIGID = "free", "rope", "rigid"
+FREE, ROPE, RIGID, TOUCH, ROD = "free", "rope", "rigid", "touch", "rod"
 _ANY: Range = (-math.inf, math.inf)
 _PULL: Range = (0.0, math.inf)
+_PUSH: Range = (-math.inf, 0.0)
 _NONE: Range = (0.0, 0.0)
 
 
@@ -44,6 +48,8 @@ class Chain:
     #: "free", "rope", or "rigid" for a spring whose stretch adjusts until it holds.
     start: str = FREE
     end: str = FREE
+    #: What joins each block to the next: "rope" (the default), "touch" or "rod".
+    joints: tuple[str, ...] = ()
 
     @property
     def count(self) -> int:
@@ -57,7 +63,13 @@ class Chain:
     def tie(self, link: int) -> str:
         if link == 0:
             return self.start
-        return self.end if link == self.count else ROPE
+        if link == self.count:
+            return self.end
+        return self.joints[link - 1] if self.joints else ROPE
+
+    def carries(self, link: int) -> Range:
+        """The tensions a tight link can have."""
+        return {FREE: _NONE, ROPE: _PULL, TOUCH: _PUSH}.get(self.tie(link), _ANY)
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +141,7 @@ def rest(chain: Chain, first: int, last: int, left: Range, right: Range) -> Rest
     """
     tolerance = chain.tolerance
     members = range(first, last + 1)
-    limits = [left] + [_PULL] * (last - first) + [right]
+    limits = [left, *(chain.carries(link) for link in range(first + 1, last + 1)), right]
     forward: list[Range] = [limits[0]]
     for place, block in enumerate(members, start=1):
         low, high = forward[-1]
@@ -165,6 +177,12 @@ def rest(chain: Chain, first: int, last: int, left: Range, right: Range) -> Rest
         high = forward[place][1] - chain.drive[block] - backward[place + 1][0]
         friction_ranges.append((_clamp(low, (-grip, grip)), _clamp(high, (-grip, grip))))
     tension, friction = _one_way_to_rest(chain, members, ranges)
+    if all(abs(chain.drive[block]) <= tolerance for block in members) and (
+        not any(tension) and _ANY not in (left, right)
+    ):
+        # Nothing pulls on any of them, so nothing needs to pull back.
+        nothing = (_NONE,) * len(ranges)
+        return Rest(tension, friction, nothing, nothing[1:])
     return Rest(tension, friction, tuple(ranges), tuple(friction_ranges))
 
 
@@ -203,6 +221,8 @@ def run_forces(
     members = range(first, last + 1)
     friction = tuple(-direction * chain.drag[block] for block in members)
     total = sum(chain.drive[block] for block in members) + sum(friction)
+    if abs(total) <= chain.tolerance:
+        total = 0.0  # Rounding must not turn a steady speed into a tiny acceleration.
     acceleration = total / sum(chain.mass[block] for block in members)
     tension, pulls = 0.0, []
     for block, rub in zip(members, friction, strict=True):
@@ -233,7 +253,7 @@ def _still(chain: Chain, first: int, last: int, tight: Sequence[bool]) -> _Try |
     def limit(link: int) -> Range:
         if link not in (0, chain.count) or not tight[link]:
             return _NONE
-        return _ANY if chain.tie(link) == RIGID else _PULL
+        return chain.carries(link)
 
     found = rest(chain, first, last, limit(first), limit(last + 1))
     if found is None:
@@ -250,9 +270,13 @@ def _still(chain: Chain, first: int, last: int, tight: Sequence[bool]) -> _Try |
 
 def _sliding(chain: Chain, first: int, last: int, direction: int) -> _Try | None:
     acceleration, friction, pulls = run_forces(chain, first, last, direction)
-    if any(pull < -chain.tolerance for pull in pulls[:-1]):
-        return None
-    tension = (0.0, *(max(0.0, pull) for pull in pulls[:-1]), 0.0)
+    inner = []
+    for link, pull in enumerate(pulls[:-1], start=first + 1):
+        allowed = chain.carries(link)
+        if not allowed[0] - chain.tolerance <= pull <= allowed[1] + chain.tolerance:
+            return None
+        inner.append(_clamp(pull, allowed))
+    tension = (0.0, *inner, 0.0)
     return _Try(
         Run(first, last, direction, acceleration, False),
         friction,
@@ -298,14 +322,15 @@ def _runs(tight: Sequence[bool]) -> Iterator[tuple[int, int]]:
 def _slack_links_agree(
     chain: Chain, tight: Sequence[bool], loose: frozenset[int], accelerations: Sequence[float]
 ) -> bool:
-    """A slack rope must not be getting longer than it is."""
+    """A slack rope must not be getting longer than it is, nor parted blocks overlap."""
     slightly = chain.tolerance / min(chain.mass)
     for link, is_tight in enumerate(tight):
-        if is_tight or link in loose or chain.tie(link) != ROPE:
+        if is_tight or link in loose or chain.tie(link) not in (ROPE, TOUCH):
             continue
         behind = accelerations[link - 1] if link else 0.0
         ahead = accelerations[link] if link < chain.count else 0.0
-        if ahead > behind + slightly:
+        stretching = ahead - behind if chain.tie(link) == ROPE else behind - ahead
+        if stretching > slightly:
             return False
     return True
 
@@ -330,7 +355,9 @@ def solve(
     }
     loose = loose | closing
     never_tight = {link for link in links if chain.tie(link) == FREE} | loose
-    choices = [link for link in links if chain.tie(link) == ROPE and link not in never_tight]
+    choices = [
+        link for link in links if chain.tie(link) in (ROPE, TOUCH) and link not in never_tight
+    ]
     # Prefer tight ropes, and prefer the plain rules: only if nothing else fits may a rope
     # jerk a block loose that friction alone could have held.
     for jerked in (False, True):

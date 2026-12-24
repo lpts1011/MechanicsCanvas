@@ -1,6 +1,6 @@
 """Render the README screenshot off screen, at twice the size so it stays sharp.
 
-python scripts/capture_screenshot.py [problem] [target.png]
+python scripts/capture_screenshot.py [question or short form] [target.png]
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from mechanicscanvas.app import configure_application
-from mechanicscanvas.study.notation import EXAMPLE, parse_problem
+from mechanicscanvas.study.notation import EXAMPLE
 from mechanicscanvas.ui.main_window import MainWindow
 
 
@@ -27,15 +27,19 @@ def main() -> int:
     configure_application(app)
     window = MainWindow()
     window.resize(1500, 940)
-    window.change_problem(parse_problem(text), selected=-1)
     window.show()
+    window.bar.edit.setPlainText(text)
+    window.bar.solve()
+    if window.bar.is_stale:
+        raise SystemExit(f"Could not read that: {window.bar.error.text()}")
 
     def capture() -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         if not window.grab().save(str(target)):
             raise RuntimeError(f"Could not save {target}")
         print(f"Saved {target}")
-        app.quit()
+        # Not quit(): that closes the window, which would ask whether to save the problem.
+        app.exit()
 
     QTimer.singleShot(800, capture)
     return app.exec()
